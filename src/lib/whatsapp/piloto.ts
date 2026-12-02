@@ -16,7 +16,7 @@ export async function estadoPiloto() {
 
 function avisosEquipeHabilitados() {
   return habilitado() && process.env.CAMPEONATO_WHATSAPP_HABILITADO === "true" &&
-    process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true" && !testeEquipeAtivo() && !quarentenaRestauracao();
+    !testeEquipeAtivo() && !quarentenaRestauracao();
 }
 
 async function pilotoPermiteAvisosEquipe(tx: Pick<Prisma.TransactionClient, "pilotoEntrevistaWhatsApp">) {

@@ -34,7 +34,6 @@ const escolha = (input: unknown) => ({
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "false");
   vi.stubEnv("WHATSAPP_ATENDIMENTO_IA_PAGA", "true");
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0.25);

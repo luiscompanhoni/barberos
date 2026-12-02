@@ -31,7 +31,7 @@ beforeEach(() => {
   roleta.mockResolvedValue(null);
   verificarEquipe.mockResolvedValue(false);
   vi.stubEnv("WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "false");
-  for (const flag of ["WHATSAPP_ENVIOS_BLOQUEADOS", "WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "WHATSAPP_ATENDIMENTO_APOS_PILOTO", "RECRUTAMENTO_ENTREVISTAS_WHATSAPP_ATIVO"]) vi.stubEnv(flag, "false");
+  for (const flag of ["WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "WHATSAPP_ATENDIMENTO_APOS_PILOTO", "RECRUTAMENTO_ENTREVISTAS_WHATSAPP_ATIVO"]) vi.stubEnv(flag, "false");
   vi.stubEnv("WHATSAPP_ATENDIMENTO_IA_PAGA", "true");
   m.piloto.mockResolvedValue(null); m.sessao.mockResolvedValue(null); m.cliente.mockResolvedValue(null); m.mensagens.mockResolvedValue([]);
   m.enviar.mockResolvedValue({ ok: true });
@@ -51,7 +51,6 @@ afterEach(() => vi.unstubAllEnvs());
 describe("gates da entrada multimodal", () => {
   it("teste restrito responde à equipe com bloqueio geral, e encaminha cliente externo sem resposta automática", async () => {
     vi.stubEnv("WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "true");
-    vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
     vi.stubEnv("WHATSAPP_ATENDIMENTO_IA_PAGA", "false");
     vi.stubEnv("WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "true");
     await receberMensagem(entrada);
@@ -62,8 +61,7 @@ describe("gates da entrada multimodal", () => {
     expect(m.modelo).toHaveBeenCalledTimes(1);
     expect(m.enviar).toHaveBeenCalledTimes(1);
   });
-  it.each(["bloqueio", "humano", "bot_desligado", "duplicada", "ia_desligada"])("não baixa mídia em %s", async (caso) => {
-    if (caso === "bloqueio") vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
+  it.each(["humano", "bot_desligado", "duplicada", "ia_desligada"])("não baixa mídia em %s", async (caso) => {
     if (caso === "humano") m.entrada.mockResolvedValue({ id: "c1", telefone: entrada.telefone, estado: "HUMANO" });
     if (caso === "bot_desligado") m.cfg.mockResolvedValue({ botAtivo: false });
     if (caso === "duplicada") m.entrada.mockResolvedValue(null);

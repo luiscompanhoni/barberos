@@ -299,7 +299,7 @@ async function lembrarPendencias(data: string) {
 
 /** Rotina (a cada 5 min): lista de manha a partir de `horaEnvio`, resumo a partir de `horaResumo`. */
 export async function rodarChecklist(agora = Date.now()) {
-  if (quarentenaRestauracao() || recursoPiloto() || testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") {
+  if (quarentenaRestauracao() || recursoPiloto() || testeEquipeAtivo()) {
     return { listas: 0, resumos: 0, lembretes: 0 };
   }
   const cfg = await db.checklistConfig.findUnique({ where: { id: 1 } });

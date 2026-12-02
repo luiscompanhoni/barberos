@@ -24,7 +24,6 @@ describe("avisos internos do campeonato", () => {
     vi.stubEnv("CAMPEONATO_HABILITADO", "true");
     vi.stubEnv("CAMPEONATO_WHATSAPP_HABILITADO", "true");
     vi.stubEnv("WHATSAPP_SOMENTE_ATENDIMENTO", "true");
-    vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "false");
     vi.stubEnv("WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "false");
     vi.stubEnv("BARBEROS_QUARENTENA_RESTAURACAO", "false");
     vi.stubEnv("WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "true");
@@ -84,7 +83,6 @@ describe("avisos internos do campeonato", () => {
   });
 
   it.each([
-    ["WHATSAPP_ENVIOS_BLOQUEADOS", "true"],
     ["BARBEROS_QUARENTENA_RESTAURACAO", "true"],
     ["CAMPEONATO_WHATSAPP_HABILITADO", "false"],
     ["WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "true"],

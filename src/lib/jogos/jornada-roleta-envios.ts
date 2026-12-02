@@ -18,7 +18,7 @@ type Janela = { ultimaEntradaEm: Date | null } | null;
 
 export function canalDaTrilhaRoleta(cfg: Pick<Configuracao, "botAtivo" | "fuso">, agora: number, divulgacao = false) {
   return (divulgacao ? divulgacaoAtiva() : acompanhamentoRoletaAtivo()) && cfg.botAtivo && horarioComercial(agora, cfg.fuso) &&
-    !quarentenaRestauracao() && !recursoPiloto() && !testeEquipeAtivo() && process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true";
+    !quarentenaRestauracao() && !recursoPiloto() && !testeEquipeAtivo();
 }
 
 export function janelaDaTrilha(conversa: Janela, agora: number, permiteModelo: boolean | string = false) {

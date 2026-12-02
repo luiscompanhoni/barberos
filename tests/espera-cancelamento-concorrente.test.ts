@@ -59,8 +59,7 @@ const agora = Date.parse("2026-11-10T14:00:00Z");
 
 describe("cancelamento versus entrega do aviso", () => {
   beforeEach(() => {
-    vi.clearAllMocks(); vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "false");
-    m.estado = "ATIVA"; m.antesDaTrava = null; m.filaDaTrava = null; m.ocupada = false;
+    vi.clearAllMocks();     m.estado = "ATIVA"; m.antesDaTrava = null; m.filaDaTrava = null; m.ocupada = false;
     m.fila = []; m.eventos = []; m.configuracoes = [];
     m.claim.mockResolvedValue({ id: "claim" }); m.canal.mockResolvedValue({ ok: true, erro: null });
   });

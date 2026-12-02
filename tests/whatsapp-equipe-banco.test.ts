@@ -72,7 +72,7 @@ describe.skipIf(!habilitado)("Leonel interno em PostgreSQL isolado", () => {
     vi.stubEnv("WHATSAPP_PROVIDER", "simulador");
     vi.stubEnv("WHATSAPP_ATENDIMENTO_IA_PAGA", "false");
     vi.stubEnv("WHATSAPP_ATENDIMENTO_APOS_PILOTO", "false");
-    for (const f of ["WHATSAPP_ENVIOS_BLOQUEADOS", "WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "BARBEROS_QUARENTENA_RESTAURACAO"]) vi.stubEnv(f, "false");
+    for (const f of ["WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "BARBEROS_QUARENTENA_RESTAURACAO"]) vi.stubEnv(f, "false");
     perfilTel = {};
     dono = await criarPapel("DONO", "Dono interno");
     recepcao = await criarPapel("RECEPCAO", "Recepção interna");

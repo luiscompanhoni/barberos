@@ -81,7 +81,7 @@ export async function enviarTexto(para: string, texto: string, digitandoMs = 0, 
   if (direct && origem !== "ATENDIMENTO") throw new Error("A linha oficial está liberada somente para atendimento.");
   if (somenteAtendimentoWhatsApp() && origem !== "ATENDIMENTO") throw new Error("WhatsApp liberado somente para atendimento.");
   const teste = await envioTesteEquipe(para, origem);
-  if ((testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") && !teste) throw new Error("Envios de mensagens bloqueados nesta publicação.");
+  if (testeEquipeAtivo() && !teste) throw new Error("Envios de mensagens bloqueados nesta publicação.");
   await reservarEnvioPiloto(para, origem);
   return entregarTexto(para, texto, digitandoMs, previaRoleta, direct);
 }
@@ -153,7 +153,6 @@ export async function enviarTextoLoteAutorizado(envioId: string, conversa: Conve
 export async function enviarTemplate(para: string, t: TemplateWhatsApp, origem: "TEMPLATE" | "CAMPANHA" | "PAGAMENTO_CONFIRMADO" = "TEMPLATE"): Promise<ResultadoEnvio> {
   if (somenteAtendimentoWhatsApp()) throw new Error("WhatsApp liberado somente para atendimento.");
   if (testeEquipeAtivo()) throw new Error("Templates bloqueados durante o teste da equipe.");
-  if (process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") throw new Error("Envios de mensagens bloqueados nesta publicação.");
   await reservarEnvioPiloto(para, origem);
   return entregarTemplate(para, t);
 }

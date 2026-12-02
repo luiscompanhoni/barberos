@@ -51,17 +51,13 @@ describe.skipIf(!habilitado)("convite de teste individual no simulador", () => {
     const dono = await db.usuario.create({ data: { nome: "Dono sintético", telefone, papel: "GERENTE" } });
     const jogo = await prepararRoleta();
     const abrir = () => iniciarConviteApp(c.id, dono.id, false, true);
-    vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "false");
     await expect(abrir()).rejects.toMatchObject({ status: 403 });
     await db.usuario.update({ where: { id: dono.id }, data: { papel: "DONO", ativo: false } });
     await expect(abrir()).rejects.toMatchObject({ status: 403 });
     await db.usuario.update({ where: { id: dono.id }, data: { ativo: true, telefone: randomUUID() } });
     await expect(abrir()).rejects.toMatchObject({ status: 403 });
     await db.usuario.update({ where: { id: dono.id }, data: { telefone } });
-    vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
-    await expect(abrir()).rejects.toMatchObject({ status: 409 });
     expect(await db.mensagem.count({ where: { conversaId: c.id } })).toBe(0);
-    vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "false");
     await db.conversa.update({ where: { id: c.id }, data: { instagramIgsid: randomUUID() } });
     await expect(abrir()).rejects.toThrow(/WhatsApp/);
     expect(await db.jornadaConviteApp.findUnique({ where: { conversaId: c.id } })).toBeNull();

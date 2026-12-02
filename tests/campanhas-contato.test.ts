@@ -120,11 +120,6 @@ describe("campanha reavalia o contato antes de despachar", () => {
     expect(await processarCampanhas()).toBe(0);
     expect(m.reservar).not.toHaveBeenCalled(); expect(m.enviar).not.toHaveBeenCalled();
   });
-  it("bloqueio global impede tanto a leitura quanto o processamento da fila", async () => {
-    vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
-    expect(await processarCampanhas()).toBe(0);
-    expect(m.campanhas).not.toHaveBeenCalled(); expect(m.enviar).not.toHaveBeenCalled();
-  });
   it.each([91, 181])("para visita há %i dias exige roleta válida, inclusive em público misto", async dias => {
     m.visita.mockResolvedValue({ _max: { inicio: new Date(+agora - dias * 86_400_000) } });
     expect(await processarCampanhas()).toBe(0);

@@ -13,7 +13,7 @@ import { criarLancamentoPessoal } from "@/lib/financeiro/pessoal";
 const banco = new URL(process.env.DATABASE_URL ?? "http://invalid");
 if (banco.hostname !== "127.0.0.1" || banco.pathname !== "/barberos_revisao_bot_descartavel" ||
   process.env.AMBIENTE !== "homologacao" || process.env.WHATSAPP_PROVIDER !== "simulador" ||
-  process.env.PAGAMENTOS_PROVIDER !== "simulado" || process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true" ||
+  process.env.PAGAMENTOS_PROVIDER !== "simulado" ||
   process.env.WHATSAPP_ATENDIMENTO_IA_PAGA !== "false" || process.env.PAGAMENTOS_COBRANCAS_REAIS_BLOQUEADAS !== "true") {
   throw new Error("Use somente o PostgreSQL descartável, com provedores simulados e efeitos reais bloqueados.");
 }

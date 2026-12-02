@@ -33,7 +33,7 @@ const retorno = (resposta = trintaPalavras) => ({ resposta, historico: [{ role: 
 
 beforeEach(() => {
   vi.resetAllMocks(); vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-09T12:00:00Z"));
-  for (const flag of ["WHATSAPP_ENVIOS_BLOQUEADOS", "WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "WHATSAPP_ATENDIMENTO_APOS_PILOTO", "WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "RECRUTAMENTO_ENTREVISTAS_WHATSAPP_ATIVO"]) vi.stubEnv(flag, "false");
+  for (const flag of ["WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "WHATSAPP_ATENDIMENTO_APOS_PILOTO", "WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "RECRUTAMENTO_ENTREVISTAS_WHATSAPP_ATIVO"]) vi.stubEnv(flag, "false");
   vi.stubEnv("WHATSAPP_ATENDIMENTO_IA_PAGA", "true");
   conversa = { id: "c1", telefone, estado: "BOT", recusaAutomaticas: false, ultimaEntradaEm: new Date(), sessao: null, sessaoInicioEm: null };
   const vistos = new Set<string>();
@@ -187,7 +187,6 @@ describe("cadência cancelável do atendimento", () => {
     vi.stubEnv("WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "true");
     vi.stubEnv("WHATSAPP_ATENDIMENTO_TESTE_NUMERO", telefone);
     vi.stubEnv("WHATSAPP_ATENDIMENTO_TESTE_ATE", new Date(Date.now() + 60_000).toISOString());
-    vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
     vi.stubEnv("WHATSAPP_ATENDIMENTO_IA_PAGA", "false");
     m.equipe.mockResolvedValue(true);
     m.cfg.mockResolvedValue({ botAtivo: false, fuso: "America/Sao_Paulo", janelaAgendamentoDias: 30 });
@@ -224,14 +223,13 @@ describe("cadência cancelável do atendimento", () => {
     expect(vi.getTimerCount()).toBe(0); expect(m.enviar).toHaveBeenCalledTimes(4);
   });
 
-  it.each(["humano", "recusa", "nova_entrada_no_banco", "bot_desligado", "bloqueio_envios", "ia_desligada", "piloto_ativado", "piloto_sem_cadastro", "teste_equipe_retirado"])("revalida %s depois da pausa", async (caso) => {
+  it.each(["humano", "recusa", "nova_entrada_no_banco", "bot_desligado", "ia_desligada", "piloto_ativado", "piloto_sem_cadastro", "teste_equipe_retirado"])("revalida %s depois da pausa", async (caso) => {
     if (caso === "teste_equipe_retirado") { vi.stubEnv("WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "true"); m.equipe.mockResolvedValue(true); }
     const turno = receberMensagem(recebida()); await vi.advanceTimersByTimeAsync(1000);
     if (caso === "humano") conversa.estado = "HUMANO";
     if (caso === "recusa") conversa.recusaAutomaticas = true;
     if (caso === "nova_entrada_no_banco") conversa.ultimaEntradaEm = new Date();
     if (caso === "bot_desligado") m.cfg.mockResolvedValue({ botAtivo: false });
-    if (caso === "bloqueio_envios") vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
     if (caso === "ia_desligada") vi.stubEnv("WHATSAPP_ATENDIMENTO_IA_PAGA", "false");
     if (caso.startsWith("piloto_")) vi.stubEnv("WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "true");
     if (caso === "piloto_ativado") m.piloto.mockResolvedValue({ ativo: true, telefone, expiraEm: new Date(Date.now() + 60000), enviados: 0, versao: 1 });

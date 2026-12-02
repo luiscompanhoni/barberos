@@ -33,7 +33,6 @@ it("campanha, template e piloto de entrevista não ganham exceção de envio", a
   expect(await envioTesteEquipe("5547999990000", "ATENDIMENTO")).toBe(true);
 });
 it("bloqueio geral deixa passar somente resposta de atendimento a membro ativo", async () => {
-  vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
   vi.stubEnv("WHATSAPP_PROVIDER", "evolution");
   vi.stubEnv("AMBIENTE", "producao");
   vi.stubEnv("WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "true");
@@ -47,7 +46,6 @@ it("bloqueio geral deixa passar somente resposta de atendimento a membro ativo",
   expect(m.enviar).toHaveBeenCalledTimes(1);
 });
 it("autoriza o wa_id brasileiro sem nono dígito somente para o mesmo dono ativo", async () => {
-  vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
   vi.stubEnv("WHATSAPP_PROVIDER", "evolution");
   vi.stubEnv("AMBIENTE", "producao");
   m.usuario.mockImplementation(({ where }) => Promise.resolve(where.telefone === "5547999990000" ? { id: "dono" } : null));

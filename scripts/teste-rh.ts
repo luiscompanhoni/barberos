@@ -1,7 +1,6 @@
 // Integração do RH em banco local exclusivo por execução. Preserva os retratos e
 // suas dependências para inspeção; o coordenador descarta a base inteira depois.
 process.env.WHATSAPP_PROVIDER = "simulador";
-process.env.WHATSAPP_ENVIOS_BLOQUEADOS = "true";
 process.env.AMBIENTE = "homologacao";
 
 import { configuracao } from "@/lib/agenda/carregar";

@@ -12,7 +12,7 @@ import { resumoDoMes } from "@/lib/painel";
 
 const url = new URL(process.env.DATABASE_URL ?? "http://invalido");
 if (url.hostname !== "127.0.0.1" || url.port !== "55561" || url.pathname !== "/barberos_registro_manual_20261111" ||
-  process.env.PAGAMENTOS_PROVIDER !== "simulado" || process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true") {
+  process.env.PAGAMENTOS_PROVIDER !== "simulado" || process.env.WHATSAPP_PROVIDER !== "simulador") {
   throw new Error("Use apenas o banco descartável nominal e os provedores de teste.");
 }
 globalThis.fetch = async () => { throw new Error("Rede externa bloqueada no teste."); };

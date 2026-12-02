@@ -3,7 +3,7 @@ async function main() {
   const url = new URL(process.env.DATABASE_URL ?? "");
   if (!["postgres:", "postgresql:"].includes(url.protocol) || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
     || !/^\/barberos_(?:ci_local|teste|test)(?:_|$)/.test(url.pathname)) throw new Error("Migração restrita ao banco local descartável.");
-  process.env.WHATSAPP_ENVIOS_BLOQUEADOS = "true";
+  process.env.WHATSAPP_PROVIDER = "simulador";
   globalThis.fetch = async () => { throw new Error("Rede externa bloqueada na migração local."); };
   const { migrarPixLegado } = await import("@/lib/rh/pix-migracao");
   const { db } = await import("@/lib/db");

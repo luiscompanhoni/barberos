@@ -113,5 +113,5 @@ export async function processarConvitesVisita(campanha: Campanha, opts: { client
 }
 
 function processoWhatsAppPausado() {
-  return process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true" || recursoPiloto() || somenteAtendimentoWhatsApp() || testeEquipeAtivo();
+  return recursoPiloto() || somenteAtendimentoWhatsApp() || testeEquipeAtivo();
 }

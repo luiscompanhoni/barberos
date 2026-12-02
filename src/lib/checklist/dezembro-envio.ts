@@ -13,7 +13,7 @@ import { CAMPANHA_CHECKLIST_DEZEMBRO, chaveChecklistDezembro, dentroDoChecklistD
 import { hhmmParaMinutos } from "./regras";
 
 export async function reservarChecklistDezembro(pessoaId: string, agora: Date) {
-  if (quarentenaRestauracao() || testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") return null;
+  if (quarentenaRestauracao() || testeEquipeAtivo()) return null;
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('whatsapp-piloto',0))`;
     if (recursoPiloto() && (await tx.pilotoEntrevistaWhatsApp.findUnique({ where: { id: 1 }, select: { ativo: true } }))?.ativo !== false) return null;
@@ -48,7 +48,7 @@ export async function reservarChecklistDezembro(pessoaId: string, agora: Date) {
 }
 
 export async function listasDezembroPendentes(agora: Date) {
-  if (quarentenaRestauracao() || testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") return [];
+  if (quarentenaRestauracao() || testeEquipeAtivo()) return [];
   const cfg = await db.configuracao.findUnique({ where: { id: 1 }, select: { fuso: true } });
   if (!cfg) return [];
   const data = dataLocal(agora, cfg.fuso);

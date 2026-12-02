@@ -6,7 +6,6 @@ if (destino.hostname !== "127.0.0.1" || destino.port !== "55440" || destino.path
   throw new Error("Use apenas o PostgreSQL descartável das campanhas.");
 }
 
-process.env.WHATSAPP_ENVIOS_BLOQUEADOS = "true";
 process.env.WHATSAPP_PROVIDER = "simulador";
 process.env.PAGAMENTOS_COBRANCAS_REAIS_BLOQUEADAS = "true";
 globalThis.fetch = async () => { throw new Error("Rede externa bloqueada no ensaio."); };

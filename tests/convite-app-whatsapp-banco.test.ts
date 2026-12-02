@@ -59,7 +59,7 @@ describe.skipIf(!habilitado)("convite do Leonel pelo simulador do WhatsApp", () 
     vi.stubEnv("WHATSAPP_PROVIDER", "simulador");
     vi.stubEnv("WHATSAPP_ATENDIMENTO_IA_PAGA", "false");
     vi.stubEnv("WHATSAPP_ATENDIMENTO_APOS_PILOTO", "true");
-    for (const flag of ["WHATSAPP_ENVIOS_BLOQUEADOS", "WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "BARBEROS_QUARENTENA_RESTAURACAO"]) vi.stubEnv(flag, "false");
+    for (const flag of ["WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "BARBEROS_QUARENTENA_RESTAURACAO"]) vi.stubEnv(flag, "false");
     gestorId = (await db.usuario.create({ data: { nome: "Gestor do teste", telefone: randomUUID(), papel: "GERENTE" } })).id;
     await db.configuracao.upsert({ where: { id: 1 }, create: { id: 1, botAtivo: true }, update: { botAtivo: true } });
   });

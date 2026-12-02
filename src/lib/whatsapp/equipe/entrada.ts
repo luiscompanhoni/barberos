@@ -118,7 +118,7 @@ export async function tratarEntradaEquipe(e: EntradaEquipe, i: IdentidadeWhatsAp
   return naFila(`equipe:${e.telefone}`, async () => {
     const atual = await identidadeWhatsAppEquipe(e.telefone);
     if (!atual || !mesmaIdentidadeEquipe(atual, i) || atual.telefone !== e.telefone) return true;
-    if ((e.timestampCloud !== undefined && !dentroJanela24h(instanteDaEntradaCloud(e.timestampCloud))) || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") {
+    if (e.timestampCloud !== undefined && !dentroJanela24h(instanteDaEntradaCloud(e.timestampCloud))) {
       const sinais = sinaisDeEquipe(e.texto ?? "");
       return e.midia?.tipo === "audio" || sinais.interno || (!sinais.pessoal && (!!interpretarComando(sinais.pedido, atual.perfil) || !!lerContextoEquipe(atual).length));
     }

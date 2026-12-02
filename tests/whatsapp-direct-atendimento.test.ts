@@ -42,7 +42,7 @@ function webhook(segredo = "segredo-direct-fixture") {
 beforeEach(() => {
   vi.clearAllMocks();
   for (const [chave, valor] of Object.entries({
-    AMBIENTE: "producao", WHATSAPP_PROVIDER: "evolution", WHATSAPP_ENVIOS_BLOQUEADOS: "false",
+    AMBIENTE: "producao", WHATSAPP_PROVIDER: "evolution",
     WHATSAPP_SOMENTE_ATENDIMENTO: "true", WHATSAPP_APP_SECRET: "segredo-legado-fixture",
     WHATSAPP_DIRECT_ATENDIMENTO: "true", WHATSAPP_DIRECT_APP_SECRET: "segredo-direct-fixture",
     WHATSAPP_DIRECT_VERIFY_TOKEN: "desafio-fixture", WHATSAPP_DIRECT_TOKEN: "token-direct-fixture",

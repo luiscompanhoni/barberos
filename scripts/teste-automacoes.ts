@@ -5,7 +5,6 @@ process.env.WHATSAPP_PROVIDER = "simulador";
 process.env.WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO = "false";
 process.env.WHATSAPP_ATENDIMENTO_IA_PAGA = "false";
 process.env.WHATSAPP_ATENDIMENTO_APOS_PILOTO = "false";
-process.env.WHATSAPP_ENVIOS_BLOQUEADOS = "false";
 globalThis.fetch = async () => { throw new Error("Rede bloqueada no teste"); };
 const bancoTeste = new URL(process.env.DATABASE_URL ?? "http://invalid");
 if (!["localhost", "127.0.0.1"].includes(bancoTeste.hostname) || !(process.env.CI === "true" && bancoTeste.pathname === "/barberos" || bancoTeste.port === "55439" && bancoTeste.pathname.startsWith("/barberos_ci_local_"))) throw new Error("Use somente banco descartável do CI ou banco local dedicado.");
@@ -98,14 +97,7 @@ async function main() {
     try { await checarFaltas(c2.id, { limiteFaltas: 2, janelaFaltasDias: 60 }); } catch (e) { erroFaltas = e; }
     ok(erroFaltas instanceof ErroNegocio && erroFaltas.codigo === "limite_faltas", "2 faltas em 60 dias: só marca com a equipe");
 
-    // Mesmo com envios bloqueados, PARAR registra a preferência sem responder.
-    process.env.WHATSAPP_ENVIOS_BLOQUEADOS = "true";
-    await receberMensagem({ telefone: TELS[0], texto: "PARAR", wamid: `teste-${Date.now()}` });
-    const c1b = await db.cliente.findUniqueOrThrow({ where: { id: c1.id } });
-    const resp = await db.mensagem.findFirst({ where: { conversa: { telefone: TELS[0] }, autor: "BOT" }, orderBy: { criadoEm: "desc" } });
-    ok(!c1b.aceitaMensagens && !resp, "PARAR preserva recusa sem responder quando envios bloqueados");
     // Habilita atendimento somente neste processo, com simulador e rede bloqueada.
-    process.env.WHATSAPP_ENVIOS_BLOQUEADOS = "false";
     process.env.WHATSAPP_ATENDIMENTO_APOS_PILOTO = "true";
     await receberMensagem({ telefone: TELS[2], texto: "PARAR", wamid: `teste-habilitado-${Date.now()}` });
     const c3b = await db.cliente.findUniqueOrThrow({ where: { id: c3.id } });

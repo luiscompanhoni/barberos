@@ -6,8 +6,8 @@ import { cancelarLembreteAgendamento, candidatosLembreteAgendamento, registrarAt
 
 const endereco = new URL(process.env.DATABASE_URL ?? "postgresql://invalid");
 if (!["127.0.0.1", "localhost"].includes(endereco.hostname) || !/teste|test|roleta_/i.test(endereco.pathname) ||
-    process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true") {
-  throw new Error("Este teste exige banco local descartável e envios bloqueados.");
+    process.env.WHATSAPP_PROVIDER !== "simulador") {
+  throw new Error("Este teste exige banco local descartável e WhatsApp simulado.");
 }
 process.env.LEMBRETE_ABANDONO_PREVIA = "true";
 const telefone = "5511933399201";

@@ -1,31 +1,17 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
-import { ehHomologacao } from "@/lib/ambiente";
 import { db } from "@/lib/db";
-import { quarentenaRestauracao } from "@/lib/recuperacao/quarentena";
 import { estadoPiloto } from "@/lib/whatsapp/piloto";
-import { testeEquipeAtivo } from "@/lib/whatsapp/teste-equipe";
-
-const schema = z.object({
-  campanhaId: z.string().min(1),
-  clienteIds: z.array(z.string().min(1)).min(1).max(20),
-  revisao: z.string().regex(/^[a-f0-9]{64}$/),
-}).strict().refine(lote => new Set(lote.clienteIds).size === lote.clienteIds.length);
 
 type CampanhaRevisada = { id: string; segmentos: string[]; mensagem: string; jogoId: string | null; limiteDiario: number };
-export type LoteAutorizado = z.infer<typeof schema>;
+export type LoteAutorizado = { campanhaId: string; clienteIds: string[]; revisao: string };
 
-/** Autoriza um único lote no canal atual, enquanto os envios gerais estão bloqueados. */
-export function loteAutorizadoConfigurado() {
-  const entrada = process.env.WHATSAPP_LOTE_CAMPANHA_AUTORIZADO;
-  if (!entrada || process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true" || quarentenaRestauracao() || testeEquipeAtivo()) return null;
-  if (process.env.WHATSAPP_PROVIDER !== "evolution" && !ehHomologacao()) return null;
-  try {
-    const resultado = schema.safeParse(JSON.parse(entrada));
-    return resultado.success ? resultado.data : null;
-  } catch {
-    return null;
-  }
+/**
+ * O lote autorizado só existia para liberar um lote enquanto a trava global de envios
+ * (WHATSAPP_ENVIOS_BLOQUEADOS, removida) estava ligada. Sem a trava, segue o mesmo
+ * comportamento de antes com ela desligada: nenhum lote avulso é configurado.
+ */
+export function loteAutorizadoConfigurado(): LoteAutorizado | null {
+  return null;
 }
 
 export async function loteAutorizadoDisponivel() {

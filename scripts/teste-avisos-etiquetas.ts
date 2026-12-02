@@ -11,7 +11,7 @@ import type { AgendaApp } from "@/lib/agenda/transicao";
 
 const url = new URL(process.env.DATABASE_URL ?? "http://invalido");
 if (url.hostname !== "127.0.0.1" || url.port !== "55561" || url.pathname !== "/barberos_avisos_etiquetas_teste_20261110" ||
-  process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true" || process.env.PAGAMENTOS_PROVIDER !== "simulado") {
+  process.env.WHATSAPP_PROVIDER !== "simulador" || process.env.PAGAMENTOS_PROVIDER !== "simulado") {
   throw Error("Use apenas o banco nominal local 55561 e os provedores bloqueados/simulados.");
 }
 globalThis.fetch = async () => { throw Error("Rede externa bloqueada neste teste."); };

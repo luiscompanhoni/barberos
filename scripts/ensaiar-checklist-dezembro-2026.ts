@@ -37,10 +37,6 @@ async function ensaiar() {
   const [dono, outro] = verificados;
   const item = tarefas.find(t => t.pessoaId === dono.id)!;
 
-  process.env.WHATSAPP_ENVIOS_BLOQUEADOS = "true";
-  await rodarChecklistDezembro(agora);
-  assert.equal(chamadas.length, 0);
-  process.env.WHATSAPP_ENVIOS_BLOQUEADOS = "false";
   await rodarChecklistDezembro(new Date("2026-12-25T12:05:00.000Z"));
   assert.equal(chamadas.length, 0);
 

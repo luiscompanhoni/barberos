@@ -9,7 +9,7 @@ import { validarEncaixe } from "@/lib/agenda/agendamentos";
 import { assinar } from "@/lib/eventos";
 assert.equal(new URL(process.env.DATABASE_URL!).hostname, "127.0.0.1");
 assert.equal(new URL(process.env.DATABASE_URL!).pathname, "/barberos_test_reabrir_bloqueios");
-Object.assign(process.env, { AMBIENTE: "homologacao", PUSH_PROVIDER: "simulado", WHATSAPP_ENVIOS_BLOQUEADOS: "true", BARBEROS_QUARENTENA_RESTAURACAO: "false" });
+Object.assign(process.env, { AMBIENTE: "homologacao", PUSH_PROVIDER: "simulado", BARBEROS_QUARENTENA_RESTAURACAO: "false" });
 const chave = randomBytes(8).toString("hex");let checks = 0;
 const ok = (v: unknown, msg: string) => { assert(v, msg);checks++; };
 async function pessoa(papel: Papel, sufixo: string): Promise<Sessao> {
