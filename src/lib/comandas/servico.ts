@@ -11,6 +11,7 @@ import { linkAbsoluto } from "@/lib/assinaturas/cobrancas";
 import { aplicarNaComanda, sincronizarAntecipado } from "@/lib/agenda/antecipado";
 import { estornosDaComanda } from "@/lib/estornos/servico";
 import { devolverPremiosDaComanda } from "@/lib/jogos/comanda";
+import { JOGO_HIDRATACAO } from "@/lib/jogos/hidratacao-campanha";
 import { cancelarAdicionalDoItem } from "./adicional";
 import { descricaoServico, erroNoPagamento, resumoComanda, valorCashback } from "./regras";
 import { travarBarbeiro } from "@/lib/agenda/agendamentos";
@@ -136,11 +137,16 @@ export async function abrirComanda(s: Sessao, a: { clienteId?: string | null; no
       });
       const adicionais = await tx.agendamento.findMany({ where: { adicionalDeId: ag.id, status: { notIn: ["CANCELADO", "FALTOU"] } }, include: { servico: true, barbeiro: true, itemComanda: true } });
       if (adicionais.some(a => a.itemComanda && a.itemComanda.comandaId !== comanda.id)) throw new ErroNegocio("Há adicional em outra comanda. Confira as comandas antes de cobrar.", 409, "adicional_outra_comanda");
-      for (const adicional of adicionais.filter(a => !a.itemComanda)) await tx.itemComanda.create({ data: {
-        comandaId: comanda.id, agendamentoId: adicional.id,
-        descricao: descricaoServico(adicional.servico.nome, adicional.barbeiro.nome, !!adicional.assinaturaId),
-        quantidade: 1, precoUnitCentavos: adicional.precoCentavos, barbeiroId: adicional.barbeiroId,
-      } });
+      const presente = adicionais.length ? await tx.premioGanho.findFirst({
+        where: { agendamentoId: ag.id, clienteId: ag.clienteId, jogoId: JOGO_HIDRATACAO, status: "RESERVADO" }, select: { servicoId: true },
+      }) : null;
+      for (const adicional of adicionais.filter(a => !a.itemComanda)) {
+        const gratis = presente?.servicoId === adicional.servicoId;
+        await tx.itemComanda.create({ data: { comandaId: comanda.id, agendamentoId: adicional.id,
+          descricao: descricaoServico(adicional.servico.nome, adicional.barbeiro.nome, !!adicional.assinaturaId) + (gratis ? " · presente da Black" : ""),
+          quantidade: 1, precoUnitCentavos: gratis ? 0 : adicional.precoCentavos, barbeiroId: adicional.barbeiroId,
+        } });
+      }
       const antecipado = await tx.pagamentoAntecipado.findUnique({ where: { agendamentoId: ag.id } });
       if (antecipado?.status === "PAGO") await aplicarNaComanda(tx, comanda.id, antecipado);
     }

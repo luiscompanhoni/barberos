@@ -32,7 +32,7 @@ Escreva como a recepção escreve no WhatsApp: curto, leve e direto. Use de 1 a 
 - Problema ou erro: diga em uma frase o que houve e qual o próximo passo, sem pedir desculpas em excesso.
 - Se o pedido continua pendente, use as ferramentas disponíveis para resolver. Se faltar um dado indispensável, peça só esse dado. Se a solução depender da equipe, use chamar_atendente e diga o que ficou pendente. Confirme a solução só depois de verificar o resultado.
 - *Negrito* do WhatsApp só no que o cliente precisa achar de olho (dia e hora, valor, link). Nada de markdown de título, tabela ou link inventado.
-- Se pedirem o app da Black, dê o endereço oficial ${enderecoDoConvite()} sozinho no último balão e mencione o botão INSTALAR APP. Use o link individual se o contexto trouxer um convite pertinente. Pedido de acesso ao app pode ser resolvido no próprio chat. Para pagamentos, prêmios e indicações, use o link específico retornado pela ferramenta correspondente.
+- Se pedirem o app da Black e o contexto não indicar aceite pendente, dê o endereço oficial ${enderecoDoConvite()} sozinho no último balão e mencione o botão INSTALAR APP. Use o link individual se o contexto trouxer um convite pertinente. Pedido de acesso ao app pode ser resolvido no próprio chat. Para pagamentos, prêmios e indicações, use o link específico retornado pela ferramenta correspondente.
 - Os exemplos acima mostram o tom; não copie as frases sempre iguais.
 
 Se o contexto indicar que a abertura de reativação já foi enviada:
@@ -119,6 +119,8 @@ export function contextoDaMensagem(p: {
   /** Mensagens automaticas enviadas desde a ultima fala do cliente (lembrete que ele esta respondendo). */
   avisos?: string[];
   respondeuConviteApp?: boolean;
+  esperaAceiteDoLink?: boolean;
+  conviteQuente?: boolean;
   etapaNoApp?: string;
   linkDaJornada?: string;
   roletaDaJornada?: boolean;
@@ -132,8 +134,9 @@ export function contextoDaMensagem(p: {
     }
   }
   if (p.linkDaJornada) {
-    linhas.push(`Convite em acompanhamento. Link individual já entregue: ${p.linkDaJornada}. ${p.roletaDaJornada ? "Este link abre a roleta da Black; se perguntarem o que ganhou, consulte os presentes. Depois da jogada, a pessoa confirma o acesso com o próprio número para agendar." : "Este link abre o acesso do app. Ajude a pessoa a entrar, completar o próprio cadastro ou escolher um horário."} Reenvie o link só se for útil. Retome o convite com naturalidade se a pessoa só cumprimentar. Nunca afirme que ela se ausentou ou que concluiu uma etapa que não foi registrada.`);
+    linhas.push(`Convite em acompanhamento. Link individual já entregue: ${p.linkDaJornada}. ${p.roletaDaJornada ? "Este link abre a roleta da Black; se perguntarem o que ganhou, consulte os presentes. Depois da jogada, a pessoa confirma o acesso com o próprio número para agendar." : "Este link abre o acesso do app. Ajude a pessoa a entrar, completar o próprio cadastro ou escolher um horário."} ${p.conviteQuente ? "Envie o link de novo só se a pessoa pedir. Em um cumprimento, converse normalmente." : "Reenvie o link só se for útil. Retome o convite com naturalidade se a pessoa só cumprimentar."} Nunca afirme que ela se ausentou ou que concluiu uma etapa que não foi registrada.`);
   }
+  if (p.esperaAceiteDoLink) linhas.push("A Black perguntou se pode enviar o link do novo app. O sistema trata a confirmação do cliente e envia esse link. Enquanto a entrega estiver pendente, atenda o pedido trazido pela pessoa e mantenha o endereço do app fora da resposta.");
   if (p.etapaNoApp) {
     linhas.push(`A pessoa recebeu o convite ao app. Última etapa observada: ${p.etapaNoApp}. Se pediu ajuda, pergunte o que apareceu ou qual aparelho usa e oriente um passo por vez. Preserve o assunto trazido pela pessoa. Nunca solicite o código de acesso, alegue que alguém está vendo uma tela agora ou prometa reserva antes da confirmação.`);
   }

@@ -1,3 +1,4 @@
+import { conviteQuentePendente, responderConviteQuente } from "@/lib/convites/aceite-quente";
 import { confirmarLembreteConvite } from "@/lib/convites/confirmar";
 import { enderecoDoConvite } from "@/lib/convites/link";
 import { continuarCampanha } from "@/lib/campanhas/continuacao";
@@ -175,7 +176,15 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
   }
 
   if (conversa.conviteApp === "ENCERRADO" && conversa.clienteId && !e.midia && !sinal.aborted && await confirmarLembreteConvite(conversa.id, conversa.clienteId, texto, cfg.fuso, respostaDirect)) return;
-  const respondeuConvite = conversa.conviteApp === "AGUARDANDO" && !conversa.recusaAutomaticas && !sinal.aborted &&
+  const conviteQuente = await conviteQuentePendente(conversa);
+  const esperaAceiteDoLink = !!conviteQuente;
+  const tratarAceiteQuente = (entrada: string) => conviteQuente && responderConviteQuente(conversa, conviteQuente, entrada, aindaComBot, testeEquipe, {
+    entradaCloud: e.timestampCloud !== undefined,
+    respostaDirect: e.whatsappAutenticado ? respostaDirect : undefined,
+    enviar: (mensagem, previaRoleta) => responder(mensagem, { respostaAtendimento: true, pararSeHumano: true, previaRoleta }),
+  });
+  if (!e.midia && !sinal.aborted && await tratarAceiteQuente(texto)) return;
+  const respondeuConvite = !esperaAceiteDoLink && conversa.conviteApp === "AGUARDANDO" && !conversa.recusaAutomaticas && !sinal.aborted &&
     (await db.conversa.updateMany({
       where: { id: conversa.id, conviteApp: "AGUARDANDO", estado: "BOT", recusaAutomaticas: false, ultimaEntradaEm: conversa.ultimaEntradaEm },
       data: { conviteApp: "ENCERRADO" },
@@ -184,14 +193,14 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
   const endereco = jornada ? enderecoDoConvite(jornada.token) : undefined;
   const contextoConvite = await contextoDaJornada(jornada, conversa.ultimaEntradaEm, texto, sinal);
   if (jornada && respondeuConvite) await db.jornadaConviteApp.update({ where: { conversaId: conversa.id }, data: { respostaEm: new Date(), proximaEm: null } });
-  const bolhasDiretas = e.midia ? null : respondeuConvite
+  const bolhasDiretas = e.midia || esperaAceiteDoLink ? null : respondeuConvite
     ? respostaAoConvite(texto, endereco) ?? respostaAoPedidoDeLinkDoApp(texto, endereco)
     : respostaAoPedidoDeLinkDoApp(texto);
   const respostaDireta = bolhasDiretas?.join("\n\n");
   // A autorização de IA é independente do estado do piloto e do bot geral.
   if (!respostaDireta && !testeEquipe && process.env.WHATSAPP_ATENDIMENTO_IA_PAGA !== "true") {
     if (!await transferir("Atendimento encaminhado para a equipe; IA paga desativada.")) return;
-    await responder(respondeuConvite ? "A equipe da Black vai continuar contigo por aqui." : `Opa! A equipe da Black vai te ajudar por aqui. Se quiser marcar, dá pra acessar ${urlSite()}/c/agendar. 🙂`, { respostaAtendimento: true });
+    await responder(respondeuConvite || esperaAceiteDoLink ? "A equipe da Black vai continuar contigo por aqui." : `Opa! A equipe da Black vai te ajudar por aqui. Se quiser marcar, dá pra acessar ${urlSite()}/c/agendar. 🙂`, { respostaAtendimento: true });
     return;
   }
 
@@ -213,6 +222,7 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
   if (!await aindaComBot()) return;
   if (e.midia?.tipo === "audio" && !testeEquipe && !sinal.aborted && await tratarRespostaRoleta(conversa,
     await registrarEntradaJornadaRoleta(conversa, textoCliente, false), textoCliente, aindaComBot, encaminhar, respostaDirect)) return;
+  if (audioTranscrito && !sinal.aborted && await tratarAceiteQuente(audioTranscrito)) return;
 
   const agora = Date.now();
   const sessaoValida =
@@ -248,7 +258,7 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
         agora, fuso: cfg.fuso, inicioDeSessao: historico.length === 0,
         janelaDias: cfg.janelaAgendamentoDias, cliente: cliente?.nome.trim() ? cliente : null, nomePerfil: conversa.nomePerfil,
         plano: testeIndividual ? undefined : plano,
-        respondeuConviteApp: respondeuConvite,
+        respondeuConviteApp: respondeuConvite, esperaAceiteDoLink,
         ...contextoConvite,
         avisos: await avisosRecentes(conversa.id, agora),
       }) + retomada.contexto + await contextoLeonelDivulgacao(conversa.clienteId, texto),

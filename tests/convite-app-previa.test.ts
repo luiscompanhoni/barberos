@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setTimeout as esperar } from "node:timers/promises";
 import { iniciarConviteApp } from "@/lib/whatsapp/convite-app";
 import { enviarTexto } from "@/lib/whatsapp/canal";
 
@@ -10,7 +11,7 @@ const m = vi.hoisted(() => ({
   tx: {
     conversa: { updateMany: vi.fn() },
     campanhaEnvio: { update: vi.fn() },
-    jornadaConviteApp: { create: vi.fn(), updateMany: vi.fn() },
+    jornadaConviteApp: { create: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn() },
     $queryRaw: vi.fn(),
   },
 }));
@@ -71,17 +72,47 @@ it.each([[120, "frio", "rotf"], [200, "muitoFrio", "rotm"]] as const)(
     await expect(iniciarConviteApp("conversa", "gestor", true)).resolves.toEqual({ segmento });
     const baloes = m.transporte.mock.calls.map(([, req]) => JSON.parse(req.body));
     expect(baloes.map(balao => balao.linkPreview)).toEqual([undefined, undefined, true]);
+    expect(vi.mocked(esperar).mock.calls).toEqual([[2_000], [2_000]]);
     expect(baloes[2].text).toMatch(new RegExp(`^https://black\\.example/c/r/${prefixo}_[a-f0-9]{32}$`));
   },
 );
 
-it("mantém o link direto de cadastro sem a prévia de roleta", async () => {
+it("entrega três mensagens separadas e registra a pergunta sem divulgar o link", async () => {
   m.visita.mockResolvedValue({ inicio: new Date(Date.now() - 10 * 86_400_000) });
+  const criadoEm = new Date();
+  m.tx.$queryRaw.mockResolvedValue([{ criadoEm, lidaEm: null }]);
+  m.tx.jornadaConviteApp.findUniqueOrThrow.mockResolvedValue({ retomadas: 0 });
   await expect(iniciarConviteApp("conversa", "gestor", true)).resolves.toEqual({ segmento: "quente" });
   const baloes = m.transporte.mock.calls.map(([, req]) => JSON.parse(req.body));
-  expect(baloes.map(balao => balao.linkPreview)).toEqual([undefined, undefined, undefined, undefined]);
-  expect(baloes[3].text).toMatch(/^https:\/\/black\.example\/c\/entrar\?convite=appq_[a-f0-9]{32}$/);
+  expect(baloes.map(balao => balao.text)).toEqual([
+    "Fala, João! Aqui é o Leonel da Black.",
+    "Tem uma novidade boa pra ti! A gente mudou de app e agora tu pode marcar e acompanhar teus horários pelo celular.",
+    "Posso te mandar o link por aqui?",
+  ]);
+  expect(vi.mocked(esperar).mock.calls).toEqual([[6_000], [6_000]]);
+  expect(m.tx.jornadaConviteApp.updateMany).toHaveBeenCalledWith({ where: { token: expect.stringMatching(/^appq2_/), parouEm: null }, data: {
+    aberturaId: "mensagem", proximaEm: new Date(+criadoEm + 30 * 60_000),
+  } });
 });
+
+it.each([["evolution", [[6_000], [6_000]]], ["simulador", []]] as const)(
+  "abre o convite morno em três balões e vincula só o terceiro ao link no %s",
+  async (provedor, pausas) => {
+    vi.stubEnv("WHATSAPP_PROVIDER", provedor);
+    m.visita.mockResolvedValue({ inicio: new Date(Date.now() - 60 * 86_400_000) });
+    m.mensagem.mockResolvedValueOnce({ id: "saudacao" }).mockResolvedValueOnce({ id: "aviso" }).mockResolvedValueOnce({ id: "link" });
+    await expect(iniciarConviteApp("conversa", "gestor", true)).resolves.toEqual({ segmento: "morno" });
+    expect(m.mensagem.mock.calls.map(([registro]) => registro.data.texto)).toEqual([
+      "Fala, João! Aqui é o Leonel da Black.",
+      "A Black mudou de app. Agora dá pra escolher teu barbeiro, ver os horários e marcar pelo celular.",
+      expect.stringMatching(/^https:\/\/black\.example\/c\/entrar\?convite=appm_[a-f0-9]{32}$/),
+    ]);
+    expect(vi.mocked(esperar).mock.calls).toEqual(pausas);
+    expect(m.tx.jornadaConviteApp.updateMany).toHaveBeenCalledWith(
+      { where: { conversaId: "conversa", parouEm: null }, data: expect.objectContaining({ aberturaId: "saudacao", linkId: "link" }) },
+    );
+  },
+);
 
 it("preserva a regra de links reconhecidos da Cloud API com prévia de roleta solicitada", async () => {
   vi.stubEnv("WHATSAPP_PROVIDER", "cloud");

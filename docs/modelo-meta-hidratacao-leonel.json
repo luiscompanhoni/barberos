@@ -1,0 +1,23 @@
+{
+  "name": "black_hidratacao_retorno_v1",
+  "language": "pt_BR",
+  "category": "MARKETING",
+  "components": [
+    {
+      "type": "BODY",
+      "text": "Fala, {{1}}! Aqui é o Leonel da Black. Agendando um corte pelo app da Black, tu ganha uma hidratação de presente no mesmo atendimento. Toca no botão pra escolher teu horário. Se precisar de ajuda, me chama por aqui.",
+      "example": {"body_text": [["João"]]}
+    },
+    {
+      "type": "BUTTONS",
+      "buttons": [
+        {
+          "type": "URL",
+          "text": "Agendar meu corte",
+          "url": "https://appblackbarber.com/c/r/{{1}}",
+          "example": ["https://appblackbarber.com/c/r/rotf_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+        }
+      ]
+    }
+  ]
+}

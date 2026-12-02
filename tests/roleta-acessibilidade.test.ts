@@ -1,10 +1,14 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LandingCampanha } from "@/components/campanhas/LandingCampanha";
 import { RodaBlack } from "@/components/jogos/roleta/RodaBlack";
 import type { Landing } from "@/lib/campanhas/link";
 import type { FatiaRoleta } from "@/lib/jogos/tipos";
+
+vi.mock("next/navigation", async importar => ({
+  ...await importar<typeof import("next/navigation")>(), useRouter: () => ({ push: vi.fn() }),
+}));
 
 describe("identificação acessível da roleta", () => {
   it("distingue a demonstração sem prêmio da jogada real", () => {
@@ -41,6 +45,15 @@ describe("roleta de convite do Leonel", () => {
     expect(campanha).toContain("Frio (rascunho)");
     expect(campanha).toContain("crm-public-card");
     expect(campanha).toContain("rotate(135 200 200)");
+  });
+
+  it("mostra o benefício antes da animação e deixa agendar sem girar", () => {
+    const convite = tela({ ...jogo, hidratacao: true }, true);
+    expect(convite).toContain(">Hidratação de presente</h1>");
+    expect(convite).toContain('aria-label="Ver a animação da hidratação garantida"');
+    expect(convite).toContain("Agendar corte com hidratação");
+    expect(convite).not.toContain("As chances variam");
+    expect(convite).not.toContain("Sobrancelha");
   });
 
   it("reabre a jogada gravada e conserva o link de login para agendar com o prêmio", () => {

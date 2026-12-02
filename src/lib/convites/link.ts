@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { urlSite } from "@/lib/dominios";
 import type { SegmentoLeonel } from "./jornada-leonel";
 
-const prefixos = { quente: "appq", morno: "appm", frio: "rotf", muitoFrio: "rotm" } as const;
+const prefixos = { quente: "appq2", morno: "appm", frio: "rotf", muitoFrio: "rotm" } as const;
+export const PREFIXO_QUENTE_COM_ACEITE = `${prefixos.quente}_`;
 export const tokenDaJornada = (segmento: SegmentoLeonel, sufixo: string) => `${prefixos[segmento]}_${sufixo}`;
 export const CAMPANHA_TESTE_FRIO = "teste-automatico-leonel-frio";
 export const PREFIXO_TESTE_FRIO = "rott_";
@@ -12,9 +13,11 @@ export const idReenvioTesteFrio = (token: string) => ehTokenTesteFrio(token)
   ? PREFIXO_CAMPANHA_TESTE_FRIO + token.slice(PREFIXO_TESTE_FRIO.length) : null;
 export const campanhaDeTesteFrio = (id: string) => id === CAMPANHA_TESTE_FRIO
   || (id.startsWith(PREFIXO_CAMPANHA_TESTE_FRIO) && /^[a-f0-9]{32}$/.test(id.slice(PREFIXO_CAMPANHA_TESTE_FRIO.length)));
-export const tokenDeConvite = (token: string) => /^(?:app|appq|appm|rotf|rotm|rott)_[a-f0-9]{32}$/.test(token);
+export const tokenDeConvite = (token: string) => /^(?:app|appq2?|appm|rotf|rotm|rott)_[a-f0-9]{32}$/.test(token);
 export const ehJornadaComRoleta = (token: string) => /^rot[fmt]_[a-f0-9]{32}$/.test(token);
 export const ehJornadaLeonel = (token: string) => tokenDeConvite(token) && !token.startsWith("app_");
+
+export const ehJornadaQuenteComAceite = (token: string) => token.startsWith(PREFIXO_QUENTE_COM_ACEITE) && tokenDeConvite(token);
 
 export function permiteRoletaTeste(token: string, campanha: { id: string; status: string; jogo: { tipo: string } | null }, lote: number) {
   const reenvioId = idReenvioTesteFrio(token);

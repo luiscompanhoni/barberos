@@ -17,6 +17,7 @@ import { ErroNegocio, naoEncontrado } from "@/lib/erros";
 import { premioParaCliente } from "./motor";
 import { premioFinanceiro } from "./tipos";
 import { descontoDoPremio, normalizarCodigo } from "./regras";
+import { incluiCorte, JOGO_HIDRATACAO } from "./hidratacao-campanha";
 
 type Tx = Prisma.TransactionClient;
 const DIA = 86_400_000;
@@ -66,6 +67,14 @@ export async function reservarPremio(tx: Tx, clienteId: string, premioId: string
   if (p.status !== "DISPONIVEL") throw new ErroNegocio("Esse prêmio não está disponível para reservar.", 409, "premio_indisponivel");
   if (p.expiraEm && p.expiraEm < agendamento.inicio) {
     throw new ErroNegocio(`Esse prêmio vale até ${p.expiraEm.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}: escolha um horário até lá.`, 422, "premio_validade");
+  }
+  if (p.jogoId === JOGO_HIDRATACAO) {
+    const a = await tx.agendamento.findUnique({ where: { id: agendamento.id }, select: {
+      servico: { select: { nome: true } }, adicionais: { where: { status: { not: "CANCELADO" } }, select: { servicoId: true } },
+    } });
+    if (!a || !incluiCorte(a.servico.nome) || !a.adicionais.some(s => s.servicoId === p.servicoId)) {
+      throw new ErroNegocio("Para usar a hidratação de presente, inclua um corte e a hidratação no mesmo horário.", 422, "hidratacao_corte");
+    }
   }
   await tx.premioGanho.update({ where: { id: premioId }, data: { status: "RESERVADO", agendamentoId: agendamento.id, reservadoEm: new Date() } });
   await auditar(tx, null, "premio_reservar", "cliente", clienteId, { premioId, codigo: p.codigo, agendamentoId: agendamento.id });
@@ -130,7 +139,7 @@ export async function validarPremio(s: Sessao, premioId: string, d: { comandaId?
     const ficha = p.jogada?.ficha;
     const individual = ficha?.origem === FICHA_INDIVIDUAL_DIVULGACAO.origem && ficha.referencia === FICHA_INDIVIDUAL_DIVULGACAO.referencia;
     const assinaturaDaRoleta = p.premioId === PREMIO_ASSINATURA_DIVULGACAO && p.rotulo === ROTULO_ASSINATURA_DIVULGACAO;
-    if (p.jogada?.divulgacaoRoleta || p.jogada?.bonusDaDivulgacao || individual || assinaturaDaRoleta) {
+    if (p.jogoId === JOGO_HIDRATACAO || p.jogada?.divulgacaoRoleta || p.jogada?.bonusDaDivulgacao || individual || assinaturaDaRoleta) {
       const atendimento = p.agendamentoId && await tx.agendamento.findFirst({
         where: { id: p.agendamentoId, clienteId: p.clienteId, status: { in: ["CHEGOU", "EM_ATENDIMENTO", "CONCLUIDO"] },
           ...(d.comandaId ? { itemComanda: { comandaId: d.comandaId } } : {}) },
@@ -151,9 +160,12 @@ export async function validarPremio(s: Sessao, premioId: string, d: { comandaId?
       const item = p.servicoId ? c.itens.find((i) => i.agendamento?.servicoId === p.servicoId) : null;
       if (p.tipo === "SERVICO" && !item) throw new ErroNegocio("Lance o serviço do prêmio na comanda antes de validar.", 422, "sem_servico");
       desconto = descontoDoPremio(p, { podeDescontar: subtotal - c.descontoCentavos, precoServico: item ? item.precoUnitCentavos * item.quantidade : null });
-      if (desconto <= 0) throw new ErroNegocio("A comanda não tem valor para descontar.", 422, "sem_valor");
-      conferirNovoTotal(c, c.itens, c.descontoCentavos + desconto);
-      await tx.comanda.update({ where: { id: comandaId }, data: { descontoCentavos: c.descontoCentavos + desconto } });
+      const hidratacaoGratis = p.jogoId === JOGO_HIDRATACAO && item?.precoUnitCentavos === 0;
+      if (desconto <= 0 && !hidratacaoGratis) throw new ErroNegocio("A comanda não tem valor para descontar.", 422, "sem_valor");
+      if (desconto > 0) {
+        conferirNovoTotal(c, c.itens, c.descontoCentavos + desconto);
+        await tx.comanda.update({ where: { id: comandaId }, data: { descontoCentavos: c.descontoCentavos + desconto } });
+      }
     } else if (comandaId) {
       const c = await tx.comanda.findUnique({ where: { id: comandaId }, select: { clienteId: true } });
       if (!c || c.clienteId !== p.clienteId) comandaId = null;

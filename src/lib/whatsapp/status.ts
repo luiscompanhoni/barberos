@@ -3,7 +3,8 @@
  * So avanca: lida implica entregue; a primeira data vale.
  */
 import { db } from "@/lib/db";
-import { instanteDeAjudaAposLeitura } from "@/lib/convites/jornada-leonel";
+import { instanteDeAjudaAposLeitura, instanteDeAjudaQuente } from "@/lib/convites/jornada-leonel";
+import { PREFIXO_QUENTE_COM_ACEITE } from "@/lib/convites/link";
 import type { StatusMensagem } from "./webhook";
 
 export async function registrarStatus(lista: StatusMensagem[]) {
@@ -24,6 +25,13 @@ export async function registrarStatus(lista: StatusMensagem[]) {
           retomadas: 0, proximaEm: { not: null }, respostaEm: null, clicouEm: null, loginEm: null, entrouEm: null,
           conversa: { estado: "BOT", recusaAutomaticas: false } },
         data: { proximaEm: instanteDeAjudaAposLeitura(mensagem.criadoEm, quando) },
+      });
+      await tx.jornadaConviteApp.updateMany({
+        where: { token: { startsWith: PREFIXO_QUENTE_COM_ACEITE }, parouEm: null, retomadas: 0,
+          proximaEm: { not: null }, clicouEm: null, loginEm: null, entrouEm: null,
+          OR: [{ aberturaId: mensagem.id, linkId: null, respostaEm: null }, { linkId: mensagem.id }],
+          conversa: { estado: "BOT", recusaAutomaticas: false } },
+        data: { proximaEm: instanteDeAjudaQuente(Math.max(+mensagem.criadoEm, +quando)) },
       });
     });
   }

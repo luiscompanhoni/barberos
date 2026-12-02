@@ -37,6 +37,7 @@ export type PremioCliente = {
   expiraEm: string | null;
   criadoEm: string;
   utilizadoEm: string | null;
+  hidratacaoId?: string;
   /** Horario reservado para usar o premio. */
   agendamento: { id: string; inicio: string } | null;
 };

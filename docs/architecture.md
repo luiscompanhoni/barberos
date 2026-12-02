@@ -212,6 +212,11 @@ validar novamente backup/restauração de produção e revisão instalada; o ens
   A roleta dos convites frios e o teste individual usam a mesma regra da divulgação quando apontam para o mesmo jogo.
   A vitrine e o sorteio incluem o vale de um mês de assinatura com 0,01% se o plano estiver disponível.
   O resgate desse vale exige atendimento vinculado e comparecimento. A divulgação pública tem liberação própria.
+- As campanhas de hidratação garantida usam cadastro próprio no BarberOS. A roda é visual, o cliente pode ir direto
+  ao agendamento e o servidor reserva uma única hidratação por cliente para o mesmo horário do corte. A disponibilidade
+  inclui o tempo da hidratação e o beneficiário vê a cotação do corte sem o preço do presente. Na comanda vinculada,
+  a hidratação entra a R$ 0 e o resgate segue o atendimento. O cadastro original de prêmios continua no painel.
+  A preparação com `scripts/preparar-hidratacao-garantida.ts` cria as duas campanhas pausadas e não inicia envios.
 - **Ids do CSV da Stone por hash:** a Stone não manda id; `idStone` é SHA-1 de data, horário, valor, saldos e tipo
   (24 hex). A tarifa da linha vira uma TAXA à parte.
 - **Regras de conciliação por nome** (`RegraConciliacao.padrao`, sem acento, caixa alta) valem para Celcash e Stone;
@@ -461,6 +466,8 @@ A grade permite abrir um bloqueio e confirmar “Remover bloqueio”. Dono, gere
 - `PUSH_PROVIDER=desativado` é o padrão. `simulado` não usa transporte externo; homologação sempre força esse modo. `webpush` exige par VAPID válido e `VAPID_SUBJECT` de contato. `npm run push:chaves` gera `.env.push` privado, sem imprimir nem sobrescrever credenciais. Não há serviço pago adicional configurado.
 
 Ativação, instalação e teste em aparelho: [app-notificacoes.md](app-notificacoes.md). A implementação local não publica a versão nem ativa envio em produção.
+
+Nos convites individuais, clientes quentes e mornos recebem os balões com pausas de seis segundos. Os outros segmentos mantêm pausas de dois segundos, e o simulador envia sem pausa. O convite morno envia a saudação, o aviso da mudança e o link individual em três balões, sem aguardar resposta. O convite quente abre com três balões. A última pergunta é vinculada à jornada em `AGUARDANDO`. Um aceite ligado à pergunta libera o endereço individual uma vez. Se houver silêncio, as retomadas oferecem ajuda após 30 minutos e no dia seguinte a partir das 9h, no fuso da barbearia. Elas respeitam a janela do canal e encerram após duas tentativas, recusa ou acesso autenticado pelo convite.
 
 ## Central de agentes da barbearia
 

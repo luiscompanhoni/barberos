@@ -50,7 +50,7 @@ export function sortearResultado(jogo: Jogo, premios: JogoPremio[], noMes: Map<s
       if (sorteados.length) break;
       return null;
     }
-    const p = sortear(pool, randomInt(pool.reduce((t, item) => t + item.chanceBps, 0)));
+    const p = pool.length === 1 ? pool[0] : sortear(pool, randomInt(pool.reduce((t, item) => t + item.chanceBps, 0)));
     sorteados.push(p);
     noMes.set(p.id, (noMes.get(p.id) ?? 0) + 1);
     if (p.estoque !== null) estoque.set(p.id, p.estoque - 1);

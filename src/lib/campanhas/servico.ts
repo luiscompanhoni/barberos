@@ -11,6 +11,7 @@ import type { Sessao } from "@/lib/auth/sessao";
 import { db } from "@/lib/db";
 import { ErroNegocio, naoEncontrado } from "@/lib/erros";
 import { noAr } from "@/lib/jogos/motor";
+import { campanhaDeHidratacao, JOGO_HIDRATACAO } from "@/lib/jogos/hidratacao-campanha";
 import { filtroDeContratosSimulados } from "@/lib/oferta-dezembro/config";
 import { CHAVES_SEGMENTO, segmentosDoCliente, SEGMENTOS, type Segmento } from "./regras";
 import { impedimentoCampanha } from "./contato";
@@ -82,9 +83,10 @@ export async function previa(segmentos: string[], agora = Date.now()) {
 
 export type DadosCampanha = { nome: string; segmentos: string[]; mensagem: string; limiteDiario: number; taxaRespostaBps: number; jogoId?: string | null };
 
-async function dadosValidados(d: DadosCampanha) {
+async function dadosValidados(d: DadosCampanha, campanhaId = "") {
   const segmentos = [...new Set(d.segmentos)];
   if (!segmentos.length || segmentos.some((x) => !CHAVES_SEGMENTO.includes(x as Segmento))) throw new ErroNegocio("Escolha pelo menos um segmento.");
+  if (d.jogoId === JOGO_HIDRATACAO && !campanhaDeHidratacao(campanhaId)) throw new ErroNegocio("Use um dos dois cards da campanha de hidratação.");
   if (d.jogoId) {
     if (!d.mensagem.includes("{link}")) throw new ErroNegocio("Coloque {link} na mensagem: é por ele que o cliente abre o jogo.");
     const jogo = await db.jogo.findUnique({ where: { id: d.jogoId } });
@@ -115,7 +117,7 @@ export async function prepararCampanhasPorSegmento(s: Sessao) {
 }
 
 export async function editarCampanha(s: Sessao, campanhaId: string, d: DadosCampanha) {
-  const dados = await dadosValidados(d);
+  const dados = await dadosValidados(d, campanhaId);
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`campanha:${campanhaId}`}))`;
     const c = await tx.campanha.findUnique({ where: { id: campanhaId } });

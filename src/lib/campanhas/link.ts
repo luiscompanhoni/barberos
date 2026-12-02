@@ -12,6 +12,7 @@ import { fatiasDoJogo } from "@/lib/jogos/resultado-sorteio";
 import { campanhaDaRoletaDosFrios, mesmoJogoDaDivulgacao } from "@/lib/jogos/roleta-convite";
 import { CAMPANHA_TESTE_FRIO, ehJornadaComRoleta, idReenvioTesteFrio, permiteRoletaTeste, PREFIXO_TESTE_FRIO } from "@/lib/convites/link";
 import { envioComLinkLiberado, inicioDaValidadeDoLink } from "./link-acesso";
+import { campanhaDeHidratacao, chaveHidratacao, JOGO_HIDRATACAO, premioDaHidratacao } from "@/lib/jogos/hidratacao-campanha";
 
 const DIA = 86_400_000;
 /** "Abriu o app" conta ate 14 dias depois de receber (mesma janela do "marcou depois" das campanhas). */
@@ -35,28 +36,33 @@ export async function landingDaCampanha(token: string) {
   const j = envio.campanha.jogo;
   if (!j) return { ...base, jogo: null };
 
-  const sit = await situacaoDoCliente(envio.cliente.id);
+  const hidratacao = j.id === JOGO_HIDRATACAO;
+  if (hidratacao && (j.tipo !== "ROLETA" || !campanhaDeHidratacao(envio.campanhaId) || !premioDaHidratacao(j.premios))) return null;
+  const sit = hidratacao ? null : await situacaoDoCliente(envio.cliente.id);
   const comuns = await premiosExibiveis(j.premios);
   const roletaBlack = j.tipo === "ROLETA" && (ehJornadaComRoleta(token) || campanhaDaRoletaDosFrios(envio.campanhaId));
-  const usaPremiosDaDivulgacao = await mesmoJogoDaDivulgacao(db, envio.campanhaId, j.id);
+  const usaPremiosDaDivulgacao = !hidratacao && await mesmoJogoDaDivulgacao(db, envio.campanhaId, j.id);
   const premios = usaPremiosDaDivulgacao ? await premiosDaDivulgacao(db, j.id, comuns) : comuns;
   const fatias = j.tipo !== "ROLETA" ? [] : usaPremiosDaDivulgacao
     ? fatiasComPesos(fatiasDoJogo(premios, false, 100), premios)
     : comuns.map((p) => ({ id: p.id, rotulo: p.rotulo, cor: p.cor, icone: p.icone, tipo: p.tipo, raridade: p.raridade }));
   const totalDePesos = premios.reduce((total, p) => total + p.chanceBps, 0);
+  const jogada = envio.jogada ?? (hidratacao ? await db.jogada.findUnique({ where: { chave: chaveHidratacao(envio.cliente.id) },
+    include: { premios: { include: { agendamento: true } } },
+  }) : null);
   const vencido = +inicioDaValidadeDoLink(envio) + j.validadeDias * DIA < Date.now();
   return {
     ...base,
     jogo: {
-      id: j.id, tipo: j.tipo, nome: roletaBlack ? "Roleta Black" : j.nome, roletaBlack, raridade: j.raridade, premiosPorJogada: j.premiosPorJogada,
+      id: j.id, tipo: j.tipo, nome: roletaBlack ? "Roleta Black" : j.nome, roletaBlack, ...(hidratacao ? { hidratacao: true as const } : {}), raridade: j.raridade, premiosPorJogada: j.premiosPorJogada,
       ativo: noAr(j) || testeFrio,
-      vencido: !envio.jogada && vencido,
+      vencido: !jogada && vencido,
       multiplicador: multiplicador(!!sit?.valida, j.bonusAssinantePct),
       fatias,
       vitrine: premios.filter((p) => p.tipo !== "NADA").map((p) => ({ id: p.id, rotulo: p.rotulo, tipo: p.tipo, raridade: p.raridade, icone: p.icone, cor: p.cor,
         chanceBps: usaPremiosDaDivulgacao ? p.chanceBps * TOTAL_BPS / totalDePesos : p.chanceBps })),
       // Ja jogou: a pagina mostra o que saiu (abrir o link de novo nao joga outra vez).
-      jogada: envio.jogada ? paraCliente(envio.jogada) : null,
+      jogada: jogada ? paraCliente(jogada) : null,
     },
   };
 }

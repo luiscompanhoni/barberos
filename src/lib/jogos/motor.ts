@@ -1,10 +1,3 @@
-/**
- * Motor unico dos jogos de recompensa. Uma jogada:
- * 1. trava o cliente (dois toques ou duas abas nao jogam duas vezes);
- * 2. devolve a mesma jogada se a chave de idempotencia ja foi usada (atualizou a pagina, caiu a conexao);
- * 3. gasta uma ficha, sorteia no servidor (crypto) respeitando estoque e limite do mes;
- * 4. grava jogada + premios (credito vai para o saldo) ANTES de responder. A tela so anima o resultado.
- */
 import { randomBytes } from "node:crypto";
 import type { Jogada, Jogo, JogoPremio, PremioGanho, Prisma } from "@prisma/client";
 import { auditar, origemDaRequisicao } from "@/lib/auditoria";
@@ -20,6 +13,7 @@ import { reais } from "@/lib/cliente-api";
 import { TODOS_PADRAO } from "./padroes";
 import { codigoDoPremio, comBonus, elegiveis, multiplicador } from "./regras";
 import { fichaDoEnvio } from "./fichas-campanha";
+import { campanhaDeHidratacao, chaveHidratacao, JOGO_HIDRATACAO, premioDaHidratacao } from "./hidratacao-campanha";
 import { FICHA_INDIVIDUAL_DIVULGACAO, prepararJogadaDivulgacao, registrarJogadaDivulgacao, type JogarDivulgacao } from "./divulgacao-config";
 import { confirmarSorteioDivulgacao } from "./assinatura-divulgacao";
 import { campanhaDaRoletaDosFrios, mesmoJogoDaDivulgacao, revalidarEnvioDaRoleta, type RoletaDoConvite } from "./roleta-convite";
@@ -79,7 +73,7 @@ const CHAVE = /^[\w:-]{8,120}$/;
 const semPremios = (nome: string) => new ErroNegocio(`${nome} está sem prêmios no momento. Volte mais tarde!`, 409, "sem_premios");
 
 export async function jogar(clienteId: string, jogoId: string, chave: string, o: OpcoesJogada = {}): Promise<JogadaCliente> {
-  if (chave.startsWith("divulgacao-roleta:")) throw new ErroNegocio("Jogada inválida.", 400, "chave");
+  if (jogoId === JOGO_HIDRATACAO || chave.startsWith("divulgacao-roleta:")) throw new ErroNegocio("Jogada inválida.", 400, "chave");
   return executarJogada(clienteId, jogoId, chave, o);
 }
 
@@ -153,7 +147,9 @@ async function executarJogada(clienteId: string, jogoId: string, chave: string, 
     const saiu = await tx.premioGanho.groupBy({ by: ["premioId"], where: { jogoId, criadoEm: { gte: inicioDoMes() }, premioId: { in: premios.map((p) => p.id) } }, _count: true });
     const noMes = new Map(saiu.map((s) => [s.premioId!, s._count]));
     const regra = estreia ? (estreia.jogoPremiadoId === jogoId ? "ganha" : "perde") : null;
-    const usaPremiosDaDivulgacao = divulgacao || (convite && await mesmoJogoDaDivulgacao(tx, convite.campanhaId, jogoId));
+    const hidratacao = jogoId === JOGO_HIDRATACAO;
+    if (hidratacao && (jogo.tipo !== "ROLETA" || !convite || !campanhaDeHidratacao(convite.campanhaId) || !premioDaHidratacao(premios))) throw semPremios(nomePublico);
+    const usaPremiosDaDivulgacao = !hidratacao && (divulgacao || (convite && await mesmoJogoDaDivulgacao(tx, convite.campanhaId, jogoId)));
     const sorteio = usaPremiosDaDivulgacao ? await confirmarSorteioDivulgacao(tx, jogo, premios, noMes, mult, divulgacao && !("bonus" in divulgacao) ? divulgacao.premioId : undefined)
       : sortearResultado(jogo, premios, noMes, regra, mult);
     // A primeira ação pode ser um clique direto: conserve a inscrição e a ficha se faltar estoque.
@@ -169,6 +165,7 @@ async function executarJogada(clienteId: string, jogoId: string, chave: string, 
         resultado: resultado as unknown as Prisma.InputJsonValue, ip: origem.ip, dispositivo: origem.dispositivo,
       },
     });
+    if (hidratacao && convite) await tx.campanhaEnvio.update({ where: { id: convite.envioId }, data: { jogadaId: nova.id } });
     await tx.fichaJogo.update({ where: { id: ficha.id }, data: { jogadaId: nova.id } });
     for (const p of ganhos) await entregar(tx, jogo, nova, p, mult, Boolean(divulgacao));
     if (divulgacao) await registrarJogadaDivulgacao(tx, clienteId, nova.id, divulgacao);
@@ -235,6 +232,7 @@ type PremioComAgenda = PremioGanho & { agendamento: { id: string; inicio: Date }
 export function premioParaCliente(p: PremioComAgenda): PremioCliente {
   return {
     id: p.id, codigo: p.codigo, jogoId: p.jogoId, rotulo: p.rotulo, tipo: p.tipo, raridade: p.raridade, icone: p.icone,
+    ...(p.jogoId === JOGO_HIDRATACAO && p.servicoId ? { hidratacaoId: p.servicoId } : {}),
     valorCentavos: p.valorCentavos, percentual: p.percentual, status: p.status,
     expiraEm: p.expiraEm?.toISOString() ?? null, criadoEm: p.criadoEm.toISOString(), utilizadoEm: p.utilizadoEm?.toISOString() ?? null,
     agendamento: p.agendamento && p.status === "RESERVADO" ? { id: p.agendamento.id, inicio: p.agendamento.inicio.toISOString() } : null,
@@ -277,7 +275,7 @@ async function pendentes(clienteId: string) {
 
 /** Central de jogos do cliente: jogos no ar, jogadas de cada um, vitrine de premios e jogada pendente. */
 export async function centralDoCliente(clienteId: string): Promise<CentralJogos> {
-  const jogos = (await listarJogos()).filter((j) => noAr(j));
+  const jogos = (await listarJogos()).filter((j) => j.id !== JOGO_HIDRATACAO && noAr(j));
   const [{ fichas, estreia }, sit, pend, premios, ativos] = await Promise.all([
     contarFichas(clienteId, jogos),
     situacaoDoCliente(clienteId),
@@ -338,11 +336,14 @@ export async function jogarPelaCampanha(token: string, o: OpcoesJogada = {}) {
     const j = await db.jogada.findUniqueOrThrow({ where: { id: envio.jogadaId }, include: { premios: { include: { agendamento: true } } } });
     return { jogada: paraCliente(j), jaJogou: true };
   }
+  const hidratacao = jogo.id === JOGO_HIDRATACAO;
+  if (hidratacao && !campanhaDeHidratacao(envio.campanhaId)) throw naoEncontrado("Link");
   const fichaId = testeFrio ? undefined : await fichaDoEnvio(db, jogo.id, envio.clienteId, envio.id, validadeDoPresente(envio, jogo.validadeDias));
-  // O teste cria e consome sua ficha somente depois de revalidar a campanha dentro da transação.
-  const conviteDaRoleta = jogo.tipo === "ROLETA" && (ehJornadaComRoleta(token) || campanhaDaRoletaDosFrios(envio.campanhaId));
-  const jogada = await executarJogada(envio.clienteId, jogo.id, `campanha:${envio.id}`, { ...o, fichaId },
+  const conviteDaRoleta = jogo.tipo === "ROLETA" && (ehJornadaComRoleta(token) || campanhaDaRoletaDosFrios(envio.campanhaId) || hidratacao);
+  const chave = hidratacao ? chaveHidratacao(envio.clienteId) : `campanha:${envio.id}`;
+  const jogada = await executarJogada(envio.clienteId, jogo.id, chave, { ...o, fichaId },
     conviteDaRoleta ? { token, envioId: envio.id, campanhaId: envio.campanhaId, testeFrio } : undefined);
-  await db.campanhaEnvio.updateMany({ where: { id: envio.id, jogadaId: null }, data: { jogadaId: jogada.id, clicouEm: envio.clicouEm ?? new Date() } });
+  if (hidratacao) await db.campanhaEnvio.updateMany({ where: { id: envio.id, clicouEm: null }, data: { clicouEm: new Date() } });
+  else await db.campanhaEnvio.updateMany({ where: { id: envio.id, jogadaId: null }, data: { jogadaId: jogada.id, clicouEm: envio.clicouEm ?? new Date() } });
   return { jogada, jaJogou: false };
 }

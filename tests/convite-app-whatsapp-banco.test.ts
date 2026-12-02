@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Modelo } from "@/lib/bot/agente";
 import { NextRequest } from "next/server";
 import { POST as visita } from "@/app/api/convite-app/visita/route";
+import { dataLocal, instanteLocal, somarDias } from "@/lib/agenda/tempo";
 import { rodarRetomadas } from "@/lib/convites/retomadas";
 import { lembrarHorarios } from "@/lib/automacoes/lembrar-horarios";
 import { relatorioConvites } from "@/lib/convites/relatorio";
@@ -29,6 +30,15 @@ if (habilitado) {
 let gestorId: string;
 const site = "https://black.exemplo.test";
 const abertura = ["Fala, João!", "Aqui é o Leonel da Black."];
+const aberturaQuente = [
+  "Fala, João! Aqui é o Leonel da Black.",
+  "Tem uma novidade boa pra ti! A gente mudou de app e agora tu pode marcar e acompanhar teus horários pelo celular.",
+  "Posso te mandar o link por aqui?",
+];
+const fusoBlack = "America/Sao_Paulo";
+const meiaHora = 30 * 60_000;
+const receber = (telefone: string, texto: string) => receberMensagem({ telefone, texto, wamid: randomUUID() });
+const jornada = (conversaId: string) => db.jornadaConviteApp.findUniqueOrThrow({ where: { conversaId } });
 async function contato() {
   const telefone = "55479" + randomInt(10000000, 99999999);
   await db.cliente.create({ data: { nome: "João Teste", telefone, aceitaMensagens: true } });
@@ -61,7 +71,8 @@ describe.skipIf(!habilitado)("convite do Leonel pelo simulador do WhatsApp", () 
     vi.stubEnv("WHATSAPP_ATENDIMENTO_APOS_PILOTO", "true");
     for (const flag of ["WHATSAPP_ENVIOS_BLOQUEADOS", "WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "BARBEROS_QUARENTENA_RESTAURACAO"]) vi.stubEnv(flag, "false");
     gestorId = (await db.usuario.create({ data: { nome: "Gestor do teste", telefone: randomUUID(), papel: "GERENTE" } })).id;
-    await db.configuracao.upsert({ where: { id: 1 }, create: { id: 1, botAtivo: true }, update: { botAtivo: true } });
+    await db.configuracao.upsert({ where: { id: 1 }, create: { id: 1, botAtivo: true, fuso: fusoBlack },
+      update: { botAtivo: true, fuso: fusoBlack } });
   });
   afterAll(async () => { vi.unstubAllEnvs(); await db.$disconnect(); });
 
@@ -170,31 +181,53 @@ describe.skipIf(!habilitado)("convite do Leonel pelo simulador do WhatsApp", () 
     expect((await relatorioConvites(1)).linhas.find(l => l.conversaId === id)).toMatchObject({ marcou: true, compareceu: true });
   });
 
-  it("envia o link sozinho no quarto balão e oferece ajuda após cinco horas", async () => {
-    const { id, clienteId } = await contato();
+  it("abre o convite quente em três balões e entrega o link sozinho após o aceite", async () => {
+    const { id, telefone, clienteId } = await contato();
     await visitaConcluida(clienteId!, 10);
-    const inicio = new Date(); inicio.setUTCHours(13, 0, 0, 0);
-    vi.setSystemTime(inicio);
-    try {
-      expect(await iniciarConviteApp(id, gestorId, true)).toEqual({ segmento: "quente" });
-      const j = await db.jornadaConviteApp.findUniqueOrThrow({ where: { conversaId: id } });
-      expect(j).toMatchObject({ aberturaId: expect.any(String), linkId: expect.any(String),
-        proximaEm: new Date(+inicio + 5 * 3_600_000) });
-      const convite = await falas(id);
-      expect(convite).toEqual(["Fala, João, tudo bem? Aqui é o Leonel da Black.",
-        expect.stringMatching(/^Tem uma notícia boa pra ti!/), expect.stringContaining("feedback"),
-        `${site}/c/entrar?convite=${j.token}`]);
-      const link = await db.mensagem.findUniqueOrThrow({ where: { id: j.linkId! } });
-      expect(link.texto).toBe(convite[3]);
-      // O relógio do PostgreSQL é independente do relógio simulado do Vitest.
-      await db.mensagem.update({ where: { id: j.linkId! }, data: { criadoEm: inicio } });
-      const rodar = (t: number) => rodarRetomadas(t, "America/Sao_Paulo", [clienteId!]);
-      expect(await rodar(+j.proximaEm! - 1)).toBe(0);
-      expect((await Promise.all([rodar(+j.proximaEm!), rodar(+j.proximaEm!)])).sort()).toEqual([0, 1]);
-      expect((await falas(id)).filter(texto => texto.includes("Conseguiu abrir o link"))).toHaveLength(1);
-    } finally { vi.useRealTimers(); }
+    expect(await iniciarConviteApp(id, gestorId, true)).toEqual({ segmento: "quente" });
+    const j = await jornada(id);
+    expect(j).toMatchObject({ aberturaId: expect.any(String), linkId: null, respostaEm: null });
+    const pergunta = await db.mensagem.findUniqueOrThrow({ where: { id: j.aberturaId! } });
+    expect(j.proximaEm).toEqual(new Date(+pergunta.criadoEm + meiaHora));
+    expect((await etapa(id)).conviteApp).toBe("AGUARDANDO");
+    expect(await falas(id)).toEqual(aberturaQuente);
+    const aceite = { telefone, texto: "Sim, pode mandar", wamid: randomUUID() };
+    await receberMensagem(aceite);
+    await receberMensagem(aceite);
+    expect(await falas(id)).toEqual([...aberturaQuente, `${site}/c/entrar?convite=${j.token}`]);
+    expect(await jornada(id)).toMatchObject({ respostaEm: expect.any(Date), linkId: expect.any(String) });
+    expect((await etapa(id)).conviteApp).toBe("ENCERRADO");
   });
-
+  it("saudação e sim fora do contexto não liberam link. Um pedido explícito pode liberar", async () => {
+    const { id, telefone, clienteId } = await contato();
+    await visitaConcluida(clienteId!, 10);
+    await iniciarConviteApp(id, gestorId, true);
+    vi.stubEnv("WHATSAPP_ATENDIMENTO_IA_PAGA", "true");
+    try {
+      const criar = vi.fn<Modelo["criar"]>(async () => ({
+        stop_reason: "end_turn", content: [{ type: "text", text: "Oi! Tu prefere cortar de manhã?" }],
+      }) as Awaited<ReturnType<Modelo["criar"]>>);
+      for (const texto of ["Oi", "Sim"]) {
+        await receberMensagem({ telefone, texto, wamid: randomUUID() }, { modelo: { criar } });
+        expect((await etapa(id)).conviteApp).toBe("AGUARDANDO");
+        expect(await jornada(id)).toMatchObject({ linkId: null, proximaEm: null });
+      }
+      expect(criar).toHaveBeenCalledTimes(2);
+      expect((await falas(id)).every(texto => !texto.includes("https://"))).toBe(true);
+      await receber(telefone, "Manda o link do app");
+      expect((await falas(id)).at(-1)).toBe(`${site}/c/entrar?convite=${(await jornada(id)).token}`);
+      expect((await etapa(id)).conviteApp).toBe("ENCERRADO");
+    } finally { vi.stubEnv("WHATSAPP_ATENDIMENTO_IA_PAGA", "false"); }
+  });
+  it("encerra o convite quente e suas retomadas após recusa", async () => {
+    const { id, telefone, clienteId } = await contato();
+    await visitaConcluida(clienteId!, 10);
+    await iniciarConviteApp(id, gestorId, true);
+    await receber(telefone, "Não, obrigado!");
+    expect((await etapa(id)).conviteApp).toBe("ENCERRADO");
+    expect(await jornada(id)).toMatchObject({ linkId: null, proximaEm: null, parouEm: expect.any(Date) });
+    expect((await falas(id)).every(texto => !texto.includes("https://"))).toBe(true);
+  });
   it("oferece ajuda com o cadastro depois do clique e encerra a retomada quando o cliente recusa", async () => {
     const { id, telefone, clienteId } = await contato();
     await visitaConcluida(clienteId!, 45);
@@ -204,46 +237,64 @@ describe.skipIf(!habilitado)("convite do Leonel pelo simulador do WhatsApp", () 
     await db.jornadaConviteApp.update({ where: { conversaId: id },
       data: { clicouEm: clique, proximaEm: depois } });
     expect(await rodarRetomadas(+depois, "America/Sao_Paulo", [clienteId!])).toBe(1);
-    expect((await falas(id)).slice(-2)).toEqual([
-      expect.stringContaining("Conseguiu terminar o cadastro?"),
-      "Se travou em alguma etapa, me diz o que apareceu que eu te ajudo por aqui.",
-    ]);
+    expect((await falas(id)).slice(-2)).toEqual([expect.stringContaining("Conseguiu terminar o cadastro?"), expect.stringContaining("me diz o que apareceu")]);
     await receberMensagem({ telefone, texto: "Não, obrigado!", wamid: randomUUID() });
     const recusou = await db.jornadaConviteApp.findUniqueOrThrow({ where: { conversaId: id } });
     expect(recusou).toMatchObject({ parouEm: expect.any(Date), proximaEm: null });
   });
-
-  it.each([false, true])("espera uma hora do último balão lido e respeita resposta %s", async (respondeu) => {
+  it.each([false, true])("retoma em trinta minutos e no dia seguinte, com leitura do último balão %s", async (comLeitura) => {
     const { id, clienteId } = await contato();
     await visitaConcluida(clienteId!, 10);
-    const hora = 3_600_000;
-    const inicio = new Date(); inicio.setUTCHours(12, 1, 0, 0);
+    const dia = dataLocal(Date.now(), fusoBlack);
+    const inicio = instanteLocal(dia, 11 * 60, fusoBlack);
     vi.setSystemTime(inicio);
     try {
       await iniciarConviteApp(id, gestorId, true);
-      const j = await db.jornadaConviteApp.findUniqueOrThrow({ where: { conversaId: id } });
-      const abertura = randomUUID(), link = randomUUID();
-      await db.mensagem.update({ where: { id: j.aberturaId! }, data: { wamid: abertura, criadoEm: inicio } });
-      await db.mensagem.update({ where: { id: j.linkId! }, data: { wamid: link, criadoEm: inicio } });
-      const leitura = +inicio + (respondeu ? hora * 4 + 15_000 : 3 * 60_000);
-      await registrarStatus([{ wamid: abertura, status: "LIDA", quando: +inicio + 60000, erro: null }]);
-      expect((await db.jornadaConviteApp.findUniqueOrThrow({ where: { conversaId: id } })).proximaEm).toEqual(j.proximaEm);
-      await registrarStatus([{ wamid: link, status: "LIDA", quando: leitura, erro: null },
-        { wamid: link, status: "LIDA", quando: leitura + 60000, erro: null }]);
-      const prazo = leitura + hora;
-      expect((await db.jornadaConviteApp.findUniqueOrThrow({ where: { conversaId: id } })).proximaEm).toEqual(new Date(prazo));
-      if (respondeu) await db.conversa.update({ where: { id }, data: { ultimaEntradaEm: new Date(prazo - 2000) } });
-      const rodar = (agora: number) => rodarRetomadas(agora, "America/Sao_Paulo", [clienteId!]);
-      expect(await rodar(prazo - 1)).toBe(0);
-      expect((await Promise.all([rodar(prazo), rodar(prazo)])).sort()).toEqual(respondeu ? [0, 0] : [0, 1]);
-      expect(await rodar(prazo + 2 * 86_400_000)).toBe(0);
+      await db.jornadaConviteApp.update({ where: { conversaId: id }, data: { proximaEm: new Date(inicio + meiaHora) } });
+      await db.mensagem.updateMany({ where: { conversaId: id, autor: "BOT" }, data: { criadoEm: new Date(inicio) } });
+      const leitura = inicio + 3 * 60_000;
+      if (comLeitura) {
+        const primeiro = randomUUID(), pergunta = randomUUID();
+        for (const [texto, wamid] of [[aberturaQuente[0], primeiro], [aberturaQuente[2], pergunta]]) {
+          expect((await db.mensagem.updateMany({ where: { conversaId: id, texto }, data: { wamid } })).count).toBe(1);
+        }
+        await registrarStatus([{ wamid: primeiro, status: "LIDA", quando: inicio + 60_000, erro: null }]);
+        expect((await jornada(id)).proximaEm).toEqual(new Date(inicio + meiaHora));
+        await registrarStatus([{ wamid: pergunta, status: "LIDA", quando: leitura, erro: null },
+          { wamid: pergunta, status: "LIDA", quando: leitura + 60_000, erro: null }]);
+      }
+      const primeira = (comLeitura ? leitura : inicio) + meiaHora;
+      const segunda = instanteLocal(somarDias(dia, 1), 9 * 60, fusoBlack);
+      expect((await jornada(id)).proximaEm).toEqual(new Date(primeira));
+      const rodar = (t: number) => rodarRetomadas(t, fusoBlack, [clienteId!]);
+      expect(await rodar(primeira - 1)).toBe(0);
+      expect((await Promise.all([rodar(primeira), rodar(primeira)])).sort()).toEqual([0, 1]);
+      expect((await jornada(id)).proximaEm).toEqual(new Date(segunda));
+      expect(await rodar(segunda - 1)).toBe(0);
+      expect(await rodar(segunda)).toBe(1);
+      expect(await rodar(segunda + 86_400_000)).toBe(0);
+      expect(await jornada(id)).toMatchObject({ proximaEm: null, retomadas: 2, linkId: null });
       const mensagens = await falas(id);
-      expect(mensagens).toHaveLength(respondeu ? 4 : 6);
-      if (!respondeu) expect(mensagens.slice(-2)).toEqual([
-        "Opa! Conseguiu abrir o link que te mandei?",
-        "Se precisar de ajuda, me chama por aqui.",
-      ]);
+      expect(mensagens).toHaveLength(5);
+      expect(mensagens.every(texto => !texto.includes("https://"))).toBe(true);
     } finally { vi.useRealTimers(); }
+  });
+  it.each([false, true])("login posterga ajuda e entrada no app encerra o convite (%s)", async (entrou) => {
+    const { id, telefone, clienteId } = await contato();
+    await visitaConcluida(clienteId!, 10);
+    await iniciarConviteApp(id, gestorId, true);
+    await receber(telefone, "Sim, pode mandar");
+    const inicio = instanteLocal(dataLocal(Date.now(), fusoBlack), 11 * 60, fusoBlack);
+    await db.mensagem.update({ where: { id: (await jornada(id)).linkId! }, data: { criadoEm: new Date(inicio) } });
+    await db.conversa.update({ where: { id }, data: { ultimaEntradaEm: new Date(inicio - 1) } });
+    const login = new Date(inicio + 10 * 60_000);
+    await db.jornadaConviteApp.update({ where: { conversaId: id }, data: { clicouEm: login, loginEm: login,
+      entrouEm: entrou ? login : null, proximaEm: new Date(inicio + meiaHora) } });
+    const rodar = (t: number) => rodarRetomadas(t, fusoBlack, [clienteId!]);
+    expect(await rodar(inicio + meiaHora)).toBe(0);
+    expect((await jornada(id)).proximaEm).toEqual(entrou ? null : new Date(+login + meiaHora));
+    expect(await rodar(+login + meiaHora)).toBe(entrou ? 0 : 1);
+    expect((await falas(id)).filter(texto => texto.includes("https://"))).toHaveLength(1);
   });
 
   it.each([[120, "frio"], [200, "muitoFrio"]] as const)("abre a roleta antes do cadastro após %i dias no segmento %s", async (dias, segmento) => {
@@ -275,9 +326,10 @@ describe.skipIf(!habilitado)("convite do Leonel pelo simulador do WhatsApp", () 
   });
 
   it("confirma a reserva feita no app e encerra as retomadas", async () => {
-    const { id, clienteId } = await contato();
+    const { id, telefone, clienteId } = await contato();
     const servicos = await visitaConcluida(clienteId!, 10);
     await iniciarConviteApp(id, gestorId, true);
+    await receber(telefone, "Sim, pode mandar");
     const inicio = new Date(Date.now() + 2 * 86_400_000);
     const ag = await db.agendamento.create({ data: { clienteId: clienteId!, ...servicos, inicio,
       fim: new Date(+inicio + 1_800_000), precoCentavos: 6000, origem: "SITE" } });

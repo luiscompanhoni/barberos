@@ -1,7 +1,7 @@
 import type { JornadaConviteApp } from "@prisma/client";
 import { db } from "@/lib/db";
 import { recusouJornada } from "./jornada-leonel";
-import { destinoDaJornada, ehJornadaComRoleta, ehJornadaLeonel } from "./link";
+import { destinoDaJornada, ehJornadaComRoleta, ehJornadaLeonel, ehJornadaQuenteComAceite } from "./link";
 
 async function registrarRespostaDaJornada(jornada: Pick<JornadaConviteApp, "conversaId" | "respostaEm">, entrada: Date | null, texto: string) {
   const recusou = recusouJornada(texto);
@@ -23,6 +23,7 @@ export async function contextoDaJornada(jornada: JornadaConviteApp | null, entra
   return {
     etapaNoApp,
     linkDaJornada: nova ? destinoDaJornada(jornada.token) : undefined,
+    conviteQuente: ehJornadaQuenteComAceite(jornada.token),
     roletaDaJornada: nova && ehJornadaComRoleta(jornada.token),
   };
 }

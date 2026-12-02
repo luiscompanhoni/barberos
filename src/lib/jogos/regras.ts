@@ -37,7 +37,7 @@ export type TipoJogoRegra = "ROLETA" | "CAIXA" | "RASPADINHA";
 export type PremioConfig = { rotulo: string; tipo: string; chanceBps: number; ativo: boolean; valorCentavos: number; percentual: number; servicoId: string | null };
 
 /** Problemas que impedem publicar a configuracao (lista vazia = pode salvar). */
-export function validarPremios(tipo: TipoJogoRegra, premios: PremioConfig[]): string[] {
+export function validarPremios(tipo: TipoJogoRegra, premios: PremioConfig[], minimoFatias = 2): string[] {
   const erros: string[] = [];
   const ativos = premios.filter((p) => p.ativo);
   const soma = ativos.reduce((t, p) => t + p.chanceBps, 0);
@@ -51,7 +51,7 @@ export function validarPremios(tipo: TipoJogoRegra, premios: PremioConfig[]): st
     if (p.tipo === "SERVICO" && !p.servicoId) erros.push(`"${p.rotulo}": escolha o serviço grátis.`);
   }
   if (tipo === "ROLETA") {
-    if (ativos.length < 2) erros.push("A roleta precisa de pelo menos 2 fatias ativas.");
+    if (ativos.length < minimoFatias) erros.push(`A roleta precisa de pelo menos ${minimoFatias} fatias ativas.`);
     if (ativos.length > 16) erros.push("No máximo 16 fatias ativas (senão o texto não cabe).");
   }
   if (tipo === "CAIXA" && ativos.some((p) => p.tipo === "NADA")) erros.push("Caixa sempre dá prêmio: tire o \"nada\" dela.");

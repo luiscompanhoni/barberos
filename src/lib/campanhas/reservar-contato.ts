@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { urlSite } from "@/lib/dominios";
 import { noAr, premiosExibiveis } from "@/lib/jogos/motor";
 import { impedimentoCampanha } from "./contato";
+import { JOGO_HIDRATACAO, premioDaHidratacao } from "@/lib/jogos/hidratacao-campanha";
 import { campanhaConferida, type LoteAutorizado } from "./lote-autorizado";
 import { montarMensagem, textoDaOferta } from "./regras";
 
@@ -14,7 +15,7 @@ export const migracaoDoCliente = {
 };
 
 export const jogoDoLink = {
-  select: { tipo: true, ativo: true, inicioEm: true, fimEm: true, soAssinante: true, premios: { where: { ativo: true } } },
+  select: { id: true, tipo: true, ativo: true, inicioEm: true, fimEm: true, soAssinante: true, premios: { where: { ativo: true } } },
 } as const;
 type JogoDoLink = Prisma.JogoGetPayload<typeof jogoDoLink>;
 
@@ -24,7 +25,7 @@ export function linkDaOferta(token: string | null) {
 
 export async function roletaDisponivel(jogo: JogoDoLink | null, agora: number, tx: Prisma.TransactionClient = db) {
   return !!jogo && jogo.tipo === "ROLETA" && !jogo.soAssinante && noAr(jogo, new Date(agora)) &&
-    (await premiosExibiveis(jogo.premios, tx)).length >= 2;
+    (jogo.id === JOGO_HIDRATACAO ? !!premioDaHidratacao(jogo.premios) : (await premiosExibiveis(jogo.premios, tx)).length >= 2);
 }
 
 export async function impedimentoRoleta(tx: Prisma.TransactionClient, clienteId: string, agora: number, jogo: JogoDoLink | null, token: string | null, oferta: string) {

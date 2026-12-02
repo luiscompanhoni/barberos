@@ -3,6 +3,7 @@ import { setTimeout as esperar } from "node:timers/promises";
 import { auditar } from "@/lib/auditoria";
 import { publicar } from "@/lib/eventos";
 import { aberturaReativacao } from "@/lib/automacoes/regras";
+import { associarSaidaQuente } from "@/lib/convites/aceite-quente";
 import { canalConviteAtivo } from "@/lib/convites/canal";
 import { aberturaDaJornada, instanteDeAjudaAposLeitura, instanteDeRetomada } from "@/lib/convites/jornada-leonel";
 import { destinoDaJornada, ehJornadaComRoleta, PREFIXO_TESTE_FRIO, tokenDaJornada } from "@/lib/convites/link";
@@ -71,8 +72,9 @@ export async function iniciarConviteApp(id: string, usuarioId: string, personali
     });
     try {
       let aberturaId: string | undefined;
+      const pausaEntreBaloesMs = segmento === "quente" || segmento === "morno" ? 6_000 : 2_000;
       for (const [i, texto] of baloes.entries()) {
-        if (i && provedorWhatsApp() !== "simulador") await esperar(2000);
+        if (i && provedorWhatsApp() !== "simulador") await esperar(pausaEntreBaloesMs);
         const atual = await conferirContato(id);
         if (atual.telefone !== contato.telefone || atual.clienteId !== contato.clienteId || atual.etapa !== "ABRINDO") throw new ErroNegocio("O convite foi interrompido. Confira o histórico.", 409);
         const envio = await enviarNaConversa(id, texto, "BOT", {
@@ -83,6 +85,10 @@ export async function iniciarConviteApp(id: string, usuarioId: string, personali
           throw new ErroNegocio(`O canal não confirmou o balão ${i + 1}. Confira o histórico.`, 502);
         }
         if (!i) aberturaId = envio.mensagemId;
+        if (segmento === "quente" && i === baloes.length - 1) {
+          await associarSaidaQuente(token, envio.mensagemId, "aberturaId");
+          continue;
+        }
         if (i === baloes.length - 1) await db.$transaction(async tx => {
           const agora = new Date();
           // Serializa a associação do link ao convite com o primeiro recibo de leitura.
@@ -97,7 +103,7 @@ export async function iniciarConviteApp(id: string, usuarioId: string, personali
           } : { aberturaId: envio.mensagemId, proximaEm: new Date(+agora + 86_400_000) } });
         });
       }
-      await db.conversa.updateMany({ where: { id, conviteApp: "ABRINDO" }, data: { conviteApp: segmento ? "ENCERRADO" : "AGUARDANDO" } });
+      await db.conversa.updateMany({ where: { id, conviteApp: "ABRINDO" }, data: { conviteApp: !segmento || segmento === "quente" ? "AGUARDANDO" : "ENCERRADO" } });
     } catch (e) {
       if (roleta) await db.campanhaEnvio.updateMany({ where: { token, status: "PULADO" }, data: {
         status: "FALHOU", erro: "O envio do convite individual não foi confirmado.",

@@ -14,6 +14,7 @@ import { db } from "@/lib/db";
 import { ErroNegocio, naoEncontrado } from "@/lib/erros";
 import { resolverPeriodo } from "@/lib/indicadores/periodo";
 import { listarJogos } from "./motor";
+import { JOGO_HIDRATACAO, premioDaHidratacao } from "./hidratacao-campanha";
 import { atualizarPremios } from "./premios";
 import { comandasComResgate, custoEsperado, retornoPorReal, simular, validarPremios } from "./regras";
 
@@ -64,7 +65,11 @@ export type PremioEntrada = {
 export async function salvarJogo(s: Sessao, jogoId: string, config: ConfigJogo, premios: PremioEntrada[]) {
   const atual = await db.jogo.findUnique({ where: { id: jogoId } });
   if (!atual) throw naoEncontrado("Jogo");
-  const erros = validarPremios(atual.tipo, premios);
+  const hidratacao = jogoId === JOGO_HIDRATACAO;
+  const erros = validarPremios(atual.tipo, premios, hidratacao ? 1 : 2);
+  if (hidratacao && (config.soAssinante || config.limitePorPessoaMes !== null || !premioDaHidratacao(premios.filter(p => p.ativo)))) {
+    erros.push("Esta campanha entrega uma hidratação por cliente, sem estoque ou sorteio.");
+  }
   if (config.inicioEm && config.fimEm && config.fimEm <= config.inicioEm) erros.push("O fim do período precisa ser depois do início.");
   if (atual.tipo === "CAIXA" && (config.premiosPorJogada < 1 || config.premiosPorJogada > 5)) erros.push("Caixa dá de 1 a 5 prêmios.");
   if (erros.length) throw new ErroNegocio(erros[0], 422, "config_invalida", erros);

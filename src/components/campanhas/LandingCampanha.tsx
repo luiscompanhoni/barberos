@@ -10,6 +10,7 @@ import { RaspadinhaBlack } from "@/components/jogos/raspadinha/RaspadinhaBlack";
 import { RoletaBlack } from "@/components/jogos/roleta/RoletaBlack";
 import { Marca } from "@/components/Marca";
 import { VisitaConvite } from "@/components/convites/VisitaConvite";
+import { ConviteHidratacao } from "./ConviteHidratacao";
 import type { Landing } from "@/lib/campanhas/link";
 import { ErroApi } from "@/lib/cliente-api";
 import { premioParaAgendar, type JogadaCliente } from "@/lib/jogos/tipos";
@@ -28,7 +29,7 @@ const enviar = async (token: string, acao: "visita" | "jogar") => {
  */
 export function LandingCampanha({ token, dados, jornada }: { token: string; dados: Landing; jornada: boolean }) {
   const j = dados.jogo;
-  const roletaDoConvite = j?.roletaBlack;
+  const roletaDoConvite = j?.roletaBlack || j?.hidratacao;
   useEffect(() => {
     const visita = enviar(token, "visita").catch(() => null);
     if (!j) visita.finally(() => window.location.replace("/c/agendar"));
@@ -44,6 +45,9 @@ export function LandingCampanha({ token, dados, jornada }: { token: string; dado
             <p className="mt-2 text-sm text-zinc-600">Abrindo a agenda da {dados.barbearia}…</p>
             <Link className="btn-primario mt-6 w-full py-3.5" href="/c/agendar"><CalendarPlus size={17} /> Agendar agora</Link>
           </div>
+        ) : j.hidratacao ? (
+          <ConviteHidratacao token={token} ativa={j.ativo && !j.vencido && (!j.jogada || !!premioParaAgendar(j.jogada.premios))}
+            inicial={j.jogada} registrar={async () => (await enviar(token, "jogar")).jogada as JogadaCliente} />
         ) : (
           <Presente token={token} dados={dados} jogo={j} jornada={jornada} />
         )}
