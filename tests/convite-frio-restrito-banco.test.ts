@@ -1,12 +1,20 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { landingDaCampanha, roletaComEnvioReservado } from "@/lib/campanhas/link";
+import { idModeloSegmento } from "@/lib/campanhas/modelos-segmento";
 import { rodarRetomadas } from "@/lib/convites/retomadas";
 import { db } from "@/lib/db";
+import { PLANO_ASSINATURA_DIVULGACAO, PREMIO_ASSINATURA_DIVULGACAO } from "@/lib/jogos/assinatura-divulgacao";
 import { jogarPelaCampanha } from "@/lib/jogos/motor";
+import { reservarPremio, validarPremio } from "@/lib/jogos/premios";
 import { iniciarConviteApp } from "@/lib/whatsapp/convite-app";
 import { obterConversa } from "@/lib/whatsapp/conversas";
 import { registrarStatus } from "@/lib/whatsapp/status";
+
+vi.mock("node:crypto", async importar => {
+  const real = await importar<typeof import("node:crypto")>();
+  return { ...real, randomInt: vi.fn(real.randomInt) };
+});
 
 const habilitado = process.env.TESTE_CONVITE_APP_LOCAL === "1";
 if (habilitado) {
@@ -125,6 +133,46 @@ describe.skipIf(!habilitado)("convite de teste individual no simulador", () => {
     expect(await db.jogada.count({ where: { clienteId: cliente.id } })).toBe(1);
   });
 
+  it("reabre o teste do dono com outro link e mantém a jogada anterior", async () => {
+    const telefone = "55479" + randomInt(10000000, 99999999);
+    const cliente = await db.cliente.create({ data: { nome: "Cliente sintético", telefone, aceitaMensagens: true } });
+    const conversa = await obterConversa(telefone);
+    const dono = await db.usuario.create({ data: { nome: "Dono sintético", telefone, papel: "DONO" } });
+    const jogo = await prepararRoleta();
+    const abrir = () => iniciarConviteApp(conversa.id, dono.id, false, true);
+
+    await abrir();
+    const primeiro = await db.jornadaConviteApp.findUniqueOrThrow({ where: { conversaId: conversa.id } });
+    const { jogada: jogadaAnterior } = await jogarPelaCampanha(primeiro.token, { ip: null });
+    await db.jornadaConviteApp.update({ where: { conversaId: conversa.id }, data: { proximaEm: null, parouEm: new Date() } });
+
+    await abrir();
+    const segundo = await db.jornadaConviteApp.findUniqueOrThrow({ where: { conversaId: conversa.id } });
+    expect(segundo.token).not.toBe(primeiro.token);
+    const where = { token: segundo.token };
+    const envio = await db.campanhaEnvio.findUniqueOrThrow({ where, include: { campanha: true } });
+    expect(envio).toMatchObject({
+      clienteId: cliente.id, lote: 0, status: "ENVIADO", jogadaId: null,
+      campanha: { id: campanhaId + "-" + segundo.token.slice(5), jogoId: jogo.id, segmentos: [], status: "PAUSADA" },
+    });
+    expect(await jogarPelaCampanha(primeiro.token, { ip: null })).toMatchObject({ jogada: { id: jogadaAnterior.id }, jaJogou: true });
+
+    await db.campanhaEnvio.update({ where, data: { status: "PULADO", mensagemId: null } });
+    expect(await roletaComEnvioReservado(segundo.token)).toBe(true);
+    const trocado = "rott_" + randomUUID().replaceAll("-", "");
+    await db.campanhaEnvio.update({ where, data: { token: trocado } });
+    expect(await roletaComEnvioReservado(trocado)).toBe(false);
+    await db.campanhaEnvio.update({ where: { token: trocado }, data: { status: "ENVIADO", mensagemId: segundo.linkId, enviadoEm: new Date() } });
+    expect(await landingDaCampanha(trocado)).toBeNull();
+    await expect(jogarPelaCampanha(trocado, { ip: null })).rejects.toMatchObject({ status: 404 });
+
+    await db.campanhaEnvio.update({ where: { token: trocado }, data: { token: segundo.token } });
+    expect(await landingDaCampanha(segundo.token)).toMatchObject({ jogo: { ativo: true, jogada: null } });
+    const { jogada: novaJogada } = await jogarPelaCampanha(segundo.token, { ip: null });
+    expect(novaJogada.id).not.toBe(jogadaAnterior.id);
+    expect(await db.jogada.count({ where: { clienteId: cliente.id } })).toBe(2);
+  });
+
   it("revalida a campanha depois de obter a trava de jogadas do cliente", async () => {
     const telefone = "55479" + randomInt(10000000, 99999999);
     const cliente = await db.cliente.create({ data: { nome: "Concorrência sintética", telefone } });
@@ -148,5 +196,81 @@ describe.skipIf(!habilitado)("convite de teste individual no simulador", () => {
     expect(await resultado).toMatchObject([{ status: "rejected", reason: { status: 404 } }]);
     expect(await db.jogada.count({ where: { clienteId: cliente.id } })).toBe(0);
     expect(await db.fichaJogo.count({ where: { clienteId: cliente.id } })).toBe(0);
+  });
+
+  it("compartilha o vale raro executável com frio e teste dedicado mesmo quando a divulgação pública está desligada", async () => {
+    vi.stubEnv("ROLETA_DIVULGACAO_ATIVA", "false");
+    const comum = { tipo: "BRINDE" as const, cor: "#000000" };
+    const jogo = await db.jogo.create({ data: {
+      id: randomUUID(), nome: "Roleta Black — Frio (rascunho)", tipo: "ROLETA", ativo: false, limitePorPessoaMes: 1,
+      premios: { create: [
+        { ...comum, rotulo: "Sobrancelha", chanceBps: 2000, ordem: 0 },
+        { ...comum, rotulo: "Hidratação", chanceBps: 7000, ordem: 2 },
+        { ...comum, rotulo: "Corte grátis", chanceBps: 1000, ordem: 3 },
+      ] },
+    } });
+    await db.jogoPremio.upsert({ where: { id: PREMIO_ASSINATURA_DIVULGACAO },
+      create: { ...comum, id: PREMIO_ASSINATURA_DIVULGACAO, jogoId: jogo.id, rotulo: "Registro interno", ativo: false, chanceBps: 0, estoque: 0 },
+      update: { jogoId: jogo.id, ativo: false, chanceBps: 0, estoque: 0 },
+    });
+    await db.plano.upsert({ where: { id: PLANO_ASSINATURA_DIVULGACAO },
+      create: { id: PLANO_ASSINATURA_DIVULGACAO, nome: "Plano de Corte", precoCentavos: 11800 }, update: { ativo: true },
+    });
+    const frio = idModeloSegmento("frio");
+    const muitoFrio = idModeloSegmento("muitoFrio");
+    for (const id of [frio, muitoFrio, campanhaId]) {
+      await db.campanha.upsert({ where: { id }, update: { jogoId: jogo.id, status: "PAUSADA" }, create: {
+        id, nome: "Roleta de teste", segmentos: [], mensagem: "{link}", limiteDiario: 1, jogoId: jogo.id, status: "PAUSADA",
+      } });
+    }
+    const cliente = await db.cliente.create({ data: { nome: "Cliente sintético", telefone: randomUUID() } });
+    const clienteDoFrio = await db.cliente.create({ data: { nome: "Cliente sintético do frio", telefone: randomUUID() } });
+    const tokenDeTeste = "rott_" + randomUUID().replaceAll("-", "");
+    const tokenDoFrio = randomUUID().replaceAll("-", "").slice(0, 16);
+    const tokenMuitoFrio = "rotm_" + randomUUID().replaceAll("-", "");
+    for (const [id, token, clienteId] of [[campanhaId, tokenDeTeste, cliente.id], [frio, tokenDoFrio, clienteDoFrio.id], [muitoFrio, tokenMuitoFrio, cliente.id]]) {
+      await db.campanhaEnvio.create({ data: { token, campanhaId: id, clienteId, lote: 0, status: "ENVIADO", enviadoEm: new Date() } });
+    }
+
+    const vitrine = (await landingDaCampanha(tokenDeTeste))?.jogo;
+    expect(vitrine).toMatchObject({ nome: "Roleta Black", roletaBlack: true, ativo: true });
+    expect(vitrine?.vitrine.map(p => [p.rotulo, p.chanceBps])).toEqual([
+      ["Sobrancelha", 1999.8], ["1 mês de assinatura grátis", 1], ["Hidratação", 6999.3], ["Corte grátis", 999.9],
+    ]);
+    expect((await landingDaCampanha(tokenDoFrio))?.jogo).toMatchObject({ nome: "Roleta Black", ativo: false, vitrine: vitrine!.vitrine });
+    expect((await landingDaCampanha(tokenMuitoFrio))?.jogo?.vitrine).toHaveLength(3);
+    await expect(jogarPelaCampanha(tokenDoFrio, { ip: null })).rejects.toMatchObject({ codigo: "desligado", message: /Roleta Black está/ });
+    await db.plano.update({ where: { id: PLANO_ASSINATURA_DIVULGACAO }, data: { ativo: false } });
+    expect((await landingDaCampanha(tokenDeTeste))?.jogo?.vitrine).toHaveLength(3);
+    await db.plano.update({ where: { id: PLANO_ASSINATURA_DIVULGACAO }, data: { ativo: true } });
+
+    await db.jogo.update({ where: { id: jogo.id }, data: { ativo: true } });
+    vi.mocked(randomInt).mockImplementationOnce((() => 19_998_000) as typeof randomInt);
+    const giroDoFrio = await jogarPelaCampanha(tokenDoFrio, { ip: null });
+    expect(giroDoFrio.jogada.premios[0].rotulo).toBe("1 mês de assinatura grátis");
+    await db.jogo.update({ where: { id: jogo.id }, data: { ativo: false } });
+
+    vi.mocked(randomInt).mockImplementationOnce((() => 19_998_000) as typeof randomInt);
+    const [giro, repeticao] = await Promise.all([jogarPelaCampanha(tokenDeTeste, { ip: null }), jogarPelaCampanha(tokenDeTeste, { ip: null })]);
+    expect(repeticao.jogada.id).toBe(giro.jogada.id);
+    expect(await db.jogada.count({ where: { clienteId: cliente.id } })).toBe(1);
+    expect(giro.jogada.resultado).toMatchObject({ tipo: "ROLETA", indice: 1 });
+    const premio = giro.jogada.premios[0];
+    expect(premio).toMatchObject({ rotulo: "1 mês de assinatura grátis", tipo: "BRINDE", status: "DISPONIVEL" });
+    expect(await db.jogoPremio.findUniqueOrThrow({ where: { id: PREMIO_ASSINATURA_DIVULGACAO } })).toMatchObject({ ativo: false, chanceBps: 0, estoque: 0 });
+    const dono = await db.usuario.create({ data: { telefone: randomUUID(), nome: "Dono sintético", papel: "DONO" } });
+    const ator = { usuarioId: dono.id, papel: dono.papel, nome: dono.nome, barbeiroId: null, clienteId: null };
+    await expect(validarPremio(ator, premio.id, { codigo: premio.codigo })).rejects.toMatchObject({ codigo: "premio_atendimento" });
+    const barbeiro = await db.barbeiro.create({ data: { nome: "Barbeiro sintético", usuario: {
+      create: { telefone: randomUUID(), nome: "Barbeiro sintético", papel: "BARBEIRO" },
+    } } });
+    const servico = await db.servico.create({ data: { nome: "Corte sintético", duracaoMin: 30, precoCentavos: 5000 } });
+    const horario = await db.agendamento.create({ data: {
+      clienteId: cliente.id, barbeiroId: barbeiro.id, servicoId: servico.id, status: "CHEGOU", origem: "PAINEL",
+      inicio: new Date(), fim: new Date(Date.now() + 30 * 60_000), precoCentavos: 5000,
+    } });
+    await db.$transaction(tx => reservarPremio(tx, cliente.id, premio.id, horario));
+    await validarPremio(ator, premio.id, { codigo: premio.codigo });
+    expect(await db.premioGanho.findUniqueOrThrow({ where: { id: premio.id } })).toMatchObject({ status: "UTILIZADO" });
   });
 });

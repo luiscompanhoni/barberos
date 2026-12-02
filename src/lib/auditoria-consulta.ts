@@ -19,7 +19,7 @@ export async function consultarAuditoria(f: { de: string; ate: string; usuarioId
   const where: Prisma.AuditoriaWhereInput = {
     criadoEm: { gte: new Date(instanteLocal(f.de, 0, fuso)), lt: new Date(instanteLocal(somarDias(f.ate, 1), 0, fuso)) },
     ...(f.usuarioId === "sistema" ? { usuarioId: null } : f.usuarioId ? { usuarioId: f.usuarioId } : {}),
-    ...(f.entidade ? { entidade: f.entidade } : {}),
+    entidade: f.entidade ? { equals: f.entidade, not: "consumo_api_ia" } : { not: "consumo_api_ia" },
     ...(cursorEm && cursorId ? { OR: [{ criadoEm: { lt: new Date(cursorEm) } }, { criadoEm: new Date(cursorEm), id: { lt: cursorId } }] } : {}),
   };
   const linhas = await db.auditoria.findMany({ where, orderBy: [{ criadoEm: "desc" }, { id: "desc" }], take: PAGINA + 1 });

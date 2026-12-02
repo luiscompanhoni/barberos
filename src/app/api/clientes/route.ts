@@ -12,6 +12,7 @@ export const GET = rota(async (req: Request) => {
   const digitos = busca.replace(/\D/g, "");
   const clientes = await db.cliente.findMany({
     where: {
+      excluidoEm: null,
       OR: [
         { nome: { contains: busca, mode: "insensitive" } },
         ...(digitos.length >= 4 ? [{ telefone: { contains: digitos } }] : []),

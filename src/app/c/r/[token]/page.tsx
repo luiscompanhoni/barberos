@@ -17,14 +17,15 @@ export async function generateMetadata({ params }: PageProps<"/c/r/[token]">): P
 export default async function LinkCampanha({ params }: PageProps<"/c/r/[token]">) {
   await connection();
   const { token } = await params;
-  if (tokenDeConvite(token) && !ehJornadaComRoleta(token)) redirect(enderecoDoConvite(token));
+  const jornada = ehJornadaComRoleta(token);
+  if (tokenDeConvite(token) && !jornada) redirect(enderecoDoConvite(token));
   const dados = /^[\w-]{10,40}$/.test(token) ? await landingDaCampanha(token) : null;
-  if (!dados && ehJornadaComRoleta(token) && await roletaComEnvioReservado(token)) {
+  if (!dados && jornada && await roletaComEnvioReservado(token)) {
     return <main className="mx-auto max-w-xl px-5 py-16 text-center">
       <h1 className="titulo-marca text-3xl">Roleta da Black</h1>
       <p className="mt-4">Teu convite está sendo preparado. Abre o link de novo em instantes.</p>
     </main>;
   }
   if (!dados) notFound();
-  return <LandingCampanha token={token} dados={dados} />;
+  return <LandingCampanha token={token} dados={dados} jornada={jornada} />;
 }

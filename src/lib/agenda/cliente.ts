@@ -11,8 +11,10 @@ import { db } from "@/lib/db";
 import { auditar } from "@/lib/auditoria";
 import { ErroNegocio, naoEncontrado } from "@/lib/erros";
 import { publicar } from "@/lib/eventos";
-import { precificar } from "@/lib/assinaturas/agenda";
+import { carregarContextoPreco } from "@/lib/assinaturas/agenda";
 import { configuracao, servicoDoBarbeiro } from "./carregar";
+import { cotarServicos } from "./cotacao";
+import { carregarAgendaNatal } from "./natal-2026";
 import { conflitoHorario, criarAgendamento, travarBarbeiro, validarEncaixe } from "./agendamentos";
 import { validarCadeira } from "./cadeiras";
 import { grupoTemComanda } from "./grupo-comanda";
@@ -124,7 +126,9 @@ export async function agendarPeloCliente(p: {
     }
     await checarFaltas(cliente.id, cfg);
     const servicos = await Promise.all([p.servicoId, ...(p.servicosAdicionais ?? [])].map((id) => servicoDoBarbeiro(p.barbeiroId, id)));
-    if (servicos.every(Boolean)) await checarChoqueDoCliente(cliente.id, p.inicio.getTime(), p.inicio.getTime() + servicos.reduce((s, x) => s + (x?.duracaoMin ?? 0), 0) * MIN);
+    if (servicos.every(s => s && (s.duracaoPlanoMin == null || s.duracaoPlanoMin === s.duracaoMin))) {
+      await checarChoqueDoCliente(cliente.id, +p.inicio, +p.inicio + servicos.reduce((s, x) => s + x!.duracaoMin, 0) * MIN);
+    }
   }
   // criarAgendamento com ator null aplica antecedencia e janela.
   return criarAgendamento(
@@ -197,8 +201,9 @@ export async function remarcarPeloCliente(clienteId: string, agendamentoId: stri
   if (servicos.some((s) => !s)) throw new ErroNegocio("Esse barbeiro não faz todos os serviços.");
   const inicio = novoInicio.getTime();
   checarJanela(inicio, cfg);
-  const fim = inicio + servicos.reduce((s, item) => s + (item?.duracaoMin ?? 0), 0) * MIN;
-  await checarChoqueDoCliente(clienteId, inicio, fim, ag.id);
+  if (servicos.every(s => s && (s.duracaoPlanoMin == null || s.duracaoPlanoMin === s.duracaoMin))) {
+    await checarChoqueDoCliente(clienteId, inicio, inicio + servicos.reduce((n, item) => n + item!.duracaoMin, 0) * MIN, ag.id);
+  }
 
   try {
     const novo = await db.$transaction(async (tx) => {
@@ -218,6 +223,18 @@ export async function remarcarPeloCliente(clienteId: string, agendamentoId: stri
       await tx.$queryRaw`SELECT id FROM premios_ganhos WHERE "agendamentoId" = ${ag.id} AND status = 'RESERVADO' ORDER BY id FOR UPDATE`;
       const premios = await tx.premioGanho.findMany({ where: { agendamentoId: ag.id, status: "RESERVADO" }, select: { expiraEm: true, tipo: true } });
       if (premios.some((p) => p.expiraEm && +p.expiraEm < inicio)) throw new ErroNegocio("O novo horário ultrapassa a validade do prêmio reservado. Escolha uma data dentro da validade.", 422, "premio_validade");
+      const ignorar = [ag.id, ...adicionais.map((a) => a.id)];
+      const servicosAtuais = await Promise.all(ids.map(id => servicoDoBarbeiro(destino, id, tx)));
+      if (!servicosAtuais.every(s => s !== null)) throw conflitoHorario();
+      const contexto = await carregarContextoPreco(clienteId, ignorar, tx);
+      const natal = await carregarAgendaNatal(cfg, destino, dataLocal(inicio, cfg.fuso), cfg.fuso, ignorar, tx);
+      const cotacao = cotarServicos(servicosAtuais, { contexto, barbeiroId: destino, inicio, fuso: cfg.fuso, forcarAvulso, natal });
+      if (precoEsperadoCentavos === undefined && cotacao.itens.some(item => item.agendaEspecial)) {
+        throw new ErroNegocio("Confira e confirme o valor total do horário especial antes de remarcar.", 422, "preco_obrigatorio", { precoCentavos: cotacao.precoCentavos });
+      }
+      if (precoEsperadoCentavos !== undefined && cotacao.precoCentavos !== precoEsperadoCentavos) throw new ErroNegocio("O valor mudou. Consulte o horário novamente.", 409, "preco_alterado");
+      if (duracaoEsperadaMin !== undefined && cotacao.duracaoMin !== duracaoEsperadaMin) throw new ErroNegocio("A duração mudou. Consulte o horário e confirme novamente.", 409, "duracao_alterada");
+      const fim = inicio + cotacao.duracaoMin * MIN;
       const choque = await tx.agendamento.findFirst({ where: { clienteId, OR: [{ adicionalDeId: null }, { ocupaAgenda: true }], id: { not: ag.id }, status: { in: ["MARCADO", "CONFIRMADO", "CHEGOU", "EM_ATENDIMENTO", "CONCLUIDO"] }, inicio: { lt: new Date(fim) }, fim: { gt: new Date(inicio) } } });
       if (choque) throw new ErroNegocio("Você já tem um horário marcado nesse período.", 409, "choque_cliente");
       await validarEncaixe(tx, destino, { inicio, fim }, {
@@ -228,30 +245,14 @@ export async function remarcarPeloCliente(clienteId: string, agendamentoId: stri
       const barbeiro = await tx.barbeiro.findUniqueOrThrow({ where: { id: destino } });
       const cadeiraId = destino === ag.barbeiroId ? ag.cadeiraId : barbeiro.cadeiraId;
       await validarCadeira(tx, cadeiraId, { inicio, fim }, ag.id, cfg.intervaloEntreClientes);
-      const ignorar = [ag.id, ...adicionais.map((a) => a.id)];
-      const usosExtras: { id: string; inicio: number; servicoId: string; futuro: boolean }[] = [];
-      const precos = [];
-      let posicao = inicio;
-      for (let i = 0; i < ids.length; i++) {
-        const item = await servicoDoBarbeiro(destino, ids[i], tx);
-        if (!item || item.duracaoMin !== servicos[i]?.duracaoMin) throw conflitoHorario();
-        const preco = await precificar({ clienteId, servicoId: ids[i], barbeiroId: destino, inicio: posicao,
-          precoBase: item.precoCentavos, fuso: cfg.fuso, forcarAvulso, ignorarAgendamentoIds: ignorar, usosExtras, c: tx });
-        precos.push(preco);
-        if (preco.assinaturaId) usosExtras.push({ id: `remarcar-${ids[i]}`, inicio: posicao, servicoId: ids[i], futuro: posicao > Date.now() });
-        posicao += item.duracaoMin * MIN;
-      }
-      if (precoEsperadoCentavos !== undefined && precos.reduce((s, p) => s + p.precoCentavos, 0) !== precoEsperadoCentavos) throw new ErroNegocio("O valor mudou. Consulte o horário novamente.", 409, "preco_alterado");
-      if (duracaoEsperadaMin !== undefined && (posicao - inicio) / MIN !== duracaoEsperadaMin) throw new ErroNegocio("A duração mudou. Consulte o horário e confirme novamente.", 409, "duracao_alterada");
+      const [principal, ...extras] = cotacao.itens;
       const n = await tx.agendamento.update({
         where: { id: ag.id },
-        data: { cadeiraId, inicio: new Date(inicio), fim: new Date(fim), barbeiroId: destino, precoCentavos: precos[0].precoCentavos, assinaturaId: precos[0].assinaturaId },
+        data: { cadeiraId, inicio: new Date(inicio), fim: new Date(fim), barbeiroId: destino, precoCentavos: principal.precoCentavos, assinaturaId: principal.assinaturaId, agendaEspecial: principal.agendaEspecial ?? false },
       });
-      posicao = inicio + servicos[0]!.duracaoMin * MIN;
       for (let i = 0; i < adicionais.length; i++) {
-        const fimItem = posicao + servicos[i + 1]!.duracaoMin * MIN;
-        await tx.agendamento.update({ where: { id: adicionais[i].id }, data: { barbeiroId: destino, inicio: new Date(posicao), fim: new Date(fimItem), precoCentavos: precos[i + 1].precoCentavos, assinaturaId: precos[i + 1].assinaturaId } });
-        posicao = fimItem;
+        const item = extras[i];
+        await tx.agendamento.update({ where: { id: adicionais[i].id }, data: { barbeiroId: destino, inicio: new Date(item.inicio), fim: new Date(item.fim), precoCentavos: item.precoCentavos, assinaturaId: item.assinaturaId, agendaEspecial: item.agendaEspecial ?? false } });
       }
       await auditar(tx, titular?.usuarioId ?? null, "remarcar_pelo_cliente", "agendamento", ag.id, {
         de: ag.inicio.toISOString(),

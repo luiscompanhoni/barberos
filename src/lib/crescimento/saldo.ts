@@ -68,7 +68,13 @@ export async function usarSaldo(s: Sessao, comandaId: string) {
     const { subtotal } = resumoComanda(c.itens, c.pagamentos, 0);
     const podeDescontar = subtotal - c.descontoCentavos;
     if (podeDescontar <= 0) throw new ErroNegocio("A comanda não tem valor para descontar.");
-    const creditos = ordemDeUso(await tx.beneficio.findMany({ where: { clienteId: c.clienteId, ...disponiveis() } }));
+    const disponiveisNaComanda = await tx.beneficio.findMany({ where: { clienteId: c.clienteId, ...disponiveis() } });
+    const temAtendimento = disponiveisNaComanda.some(b => b.soAtendimento) && await tx.agendamento.findFirst({
+      where: { clienteId: c.clienteId, status: { in: ["CHEGOU", "EM_ATENDIMENTO", "CONCLUIDO"] },
+        itemComanda: { comandaId } },
+      select: { id: true },
+    });
+    const creditos = ordemDeUso(disponiveisNaComanda.filter(b => !b.soAtendimento || temAtendimento));
     if (!creditos.length) throw new ErroNegocio("O cliente não tem saldo.");
 
     const plano = planoDeUso(creditos, podeDescontar);
@@ -83,7 +89,7 @@ export async function usarSaldo(s: Sessao, comandaId: string) {
         await tx.beneficio.create({
           data: {
             clienteId: b.clienteId, descricao: b.descricao, valorCentavos: p.usa, motivo: b.motivo, expiraEm: b.expiraEm,
-            status: "USADO", usadoEm: agora, comandaId, origemBeneficioId: b.origemBeneficioId ?? b.id,
+            status: "USADO", usadoEm: agora, comandaId, soAtendimento: b.soAtendimento, origemBeneficioId: b.origemBeneficioId ?? b.id,
           },
         });
         await tx.beneficio.update({ where: { id: b.id }, data: { valorCentavos: p.sobra } });

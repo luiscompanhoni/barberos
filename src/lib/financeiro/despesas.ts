@@ -19,11 +19,15 @@ export type DadosDespesa = {
 
 const limpo = (s?: string | null) => s?.trim() || null;
 
+export function proximoMes(mes: string) {
+  const [a, m] = mes.split("-").map(Number);
+  return m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, "0")}`;
+}
+
 /** Inicio e fim (exclusivo) do mes AAAA-MM no fuso da barbearia. */
 export async function janelaMes(mes: string, c: Parameters<typeof configuracao>[0] = db) {
   const { fuso } = await configuracao(c);
-  const [a, m] = mes.split("-").map(Number);
-  const prox = m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, "0")}`;
+  const prox = proximoMes(mes);
   return { gte: new Date(instanteLocal(`${mes}-01`, 0, fuso)), lt: new Date(instanteLocal(`${prox}-01`, 0, fuso)), fuso };
 }
 

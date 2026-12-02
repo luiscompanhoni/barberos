@@ -82,6 +82,7 @@ export async function avaliarItem(s: Sessao, itemId: string, avaliacao: Avaliaca
   const descricao = avaliacao === "VALIDADO" ? `Validada: ${item.titulo}` : `Ré: ${item.titulo}${motivo ? ` (${motivo})` : ""}`;
   await db.$transaction(async (tx) => {
     await travarPontoDoItem(tx, itemId);
+    const avaliadoEm = avaliacao ? new Date() : null;
     if (!avaliacao) {
       await tx.checklistPonto.deleteMany({ where: { itemId } });
       await tx.checklistItem.update({ where: { id: itemId }, data: { avaliacao: null, avaliadoEm: null, avaliadoPor: null, motivoRe: null } });
@@ -94,13 +95,15 @@ export async function avaliarItem(s: Sessao, itemId: string, avaliacao: Avaliaca
       await tx.checklistItem.update({
         where: { id: itemId },
         data: {
-          avaliacao, avaliadoEm: new Date(), avaliadoPor: s.nome, motivoRe: avaliacao === "RE" ? motivo || null : null,
+          avaliacao, avaliadoEm, avaliadoPor: s.nome, motivoRe: avaliacao === "RE" ? motivo || null : null,
           // Re: a tarefa volta para nao feita.
           ...(avaliacao === "RE" ? { feito: false, feitoEm: null, feitoPor: null } : {}),
         },
       });
     }
-    await auditar(tx, s.usuarioId, avaliacao ? `checklist_${avaliacao.toLowerCase()}` : "checklist_desfazer_avaliacao", "checklist_item", itemId, { pessoaId: item.pessoaId, pontos: avaliacao ? pontos : 0, motivo: motivo ?? null });
+    await auditar(tx, s.usuarioId, avaliacao ? `checklist_${avaliacao.toLowerCase()}` : "checklist_desfazer_avaliacao", "checklist_item", itemId, {
+      pessoaId: item.pessoaId, pontos: avaliacao ? pontos : 0, motivo: motivo ?? null, avaliadoEm: avaliadoEm?.toISOString() ?? null,
+    });
   });
   if (avaliacao === "RE") {
     try {

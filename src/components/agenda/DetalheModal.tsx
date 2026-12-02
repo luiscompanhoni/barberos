@@ -5,12 +5,13 @@ import { useEffect, useState } from "react";
 import { Receipt } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { BotaoEstorno } from "@/components/estornos/BotaoEstorno";
+import { ConferenciaPlanoCliente } from "./ConferenciaPlanoCliente";
 import { AjustarHorario } from "./AjustarHorario";
 import { CadastroCliente } from "./CadastroCliente";
 import { api, reais } from "@/lib/cliente-api";
 import { minParaHhmm, minutosLocal } from "@/lib/agenda/tempo";
 import { formatarTelefone } from "@/lib/telefone";
-import { ROTULO_ORIGEM, ROTULO_STATUS, type AgendamentoApi, type Status } from "./tipos";
+import { ROTULO_ORIGEM, ROTULO_STATUS, type AgendamentoApi, type AjusteAgendaSalvo, type Status } from "./tipos";
 
 /** Fluxo do atendimento no dia: chegou -> na cadeira -> concluido (ou faltou). */
 const PROXIMOS: Partial<Record<Status, Status[]>> = {
@@ -37,7 +38,7 @@ export function DetalheModal(p: {
   podeEditar: boolean;
   papel?: string;
   onFechar: () => void;
-  onAlterado: (msg: string, salvo?: Pick<AgendamentoApi, "id" | "status">) => void;
+  onAlterado: (msg: string, salvo?: AjusteAgendaSalvo) => void;
 }) {
   const { ag } = p;
   const [erro, setErro] = useState("");
@@ -81,12 +82,15 @@ export function DetalheModal(p: {
   }
 
   const whats = `https://wa.me/${ag.cliente.telefone}`;
+  const podeCorrigirCaixa = p.papel === "DONO" || p.papel === "GERENTE" || p.papel === "RECEPCAO";
+  const valor = ag.totalServicosCentavos ?? ag.precoCentavos;
+  const cobertura = ag.coberturaPlano ?? (ag.assinante ? "TOTAL" : "NENHUMA");
 
   return (
     <Modal titulo={ag.cliente.nome} onFechar={p.onFechar}>
       <dl className="grid grid-cols-[110px_1fr] gap-y-1.5 text-sm">
         <dt className="text-zinc-500">Horário</dt><dd>{hora(ag.inicio)} às {hora(ag.fim)}</dd>
-        <dt className="text-zinc-500">Serviço</dt><dd>{ag.servico.nome}{!!ag.adicionais?.length && ` + ${ag.adicionais.join(" + ")}`} · {(ag.coberturaPlano ?? (ag.assinante ? "TOTAL" : "NENHUMA")) === "TOTAL" ? "incluído no plano" : <>{reais(ag.totalServicosCentavos ?? ag.precoCentavos)}{ag.coberturaPlano === "PARCIAL" && " · cobertura parcial pelo plano"}</>}{ag.pagoAntes && <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">pago online</span>}</dd>
+        <dt className="text-zinc-500">Serviço</dt><dd>{ag.servico.nome}{!!ag.adicionais?.length && ` + ${ag.adicionais.join(" + ")}`} · {cobertura === "TOTAL" ? (valor ? `incluído no plano + ${reais(valor)} de adicional` : "incluído no plano") : <>{reais(valor)}{cobertura === "PARCIAL" && " · cobertura parcial pelo plano"}</>}{ag.pagoAntes && <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">pago online</span>}</dd>
         {!!ag.premios?.length && <><dt className="text-zinc-500">Prêmio</dt><dd className="font-semibold text-ouro">{ag.premios.map((p) => `${p.rotulo} (${p.codigo})`).join(", ")} <span className="text-xs font-normal text-zinc-500">valide na comanda</span></dd></>}
         <dt className="text-zinc-500">Barbeiro</dt>
         <dd>{p.barbeiroNome}{ag.semPreferencia && <span className="ml-2 rounded bg-sky-100 px-1.5 text-xs text-sky-800">sem preferência: pode trocar</span>}</dd>
@@ -98,6 +102,8 @@ export function DetalheModal(p: {
         {ag.cliente.observacoes && (<><dt className="text-zinc-500">Preferências</dt><dd>{ag.cliente.observacoes}</dd></>)}
         {ag.observacao && (<><dt className="text-zinc-500">Obs.</dt><dd>{ag.observacao}</dd></>)}
       </dl>
+
+      <ConferenciaPlanoCliente clienteId={ag.cliente.id} />
 
       {resumo && (
         <div className="mt-4 rounded-lg bg-zinc-50 p-3 text-sm">
@@ -125,7 +131,7 @@ export function DetalheModal(p: {
       )}
 
       {ag.ocupaAgenda && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Serviço adicional com horário reservado. Registre o andamento e a conclusão aqui. Para remover um serviço não realizado, use a comanda.</p>}
-      {p.podeEditar && !ag.ocupaAgenda && <AjustarHorario ag={ag} fuso={p.fuso} onAlterado={p.onAlterado} />}
+      {p.podeEditar && !ag.ocupaAgenda && <AjustarHorario ag={ag} fuso={p.fuso} podeCorrigirCaixa={podeCorrigirCaixa} onAlterado={p.onAlterado} />}
       {ag.pagoAntes && (p.papel === "DONO" || p.papel === "GERENTE" || p.papel === "RECEPCAO") && (
         <div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 p-3 text-sm">
           <span className="flex-1">Pago online antes: {reais(ag.precoCentavos)}</span>

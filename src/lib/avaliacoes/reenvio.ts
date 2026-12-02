@@ -22,7 +22,7 @@ export async function reenviarConvitesSemSaida(s: Sessao, agora = new Date()) {
   }
   const elegiveis = [...ultimos].filter(([, r]) => !r.ok && falhaSemEnvioConfirmado(r.erro)).map(([id]) => id);
   const convites = await db.conviteAvaliacao.findMany({ where: {
-    id: { in: elegiveis },
+    id: { in: elegiveis }, campeonatoId: null,
     respondidaEm: null, expiraEm: { gt: agora }, cliente: { aceitaMensagens: true },
   }, include: { cliente: { select: { telefone: true } } }, take: 100 });
   let tentativas = 0;

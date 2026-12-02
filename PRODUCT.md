@@ -105,6 +105,7 @@ A atualização de equipe acrescenta **Reuniões** (`/reunioes`), **Meu dia** (`
   horário. Modelo padrão `claude-opus-5-5` com effort baixo e fallback de recusa (troca com `BOT_MODELO`). Sem
   `ANTHROPIC_API_KEY`, passa a conversa para a equipe e avisa o cliente. Quando a equipe remarca, troca o barbeiro
   ou cancela, o cliente é avisado.
+- **Leonel para a equipe**: acessos por número ativo e perfil, geridos pelo dono. Barbeiros consultam sua agenda, comissão e checklist e podem fechar intervalos próprios. Limpeza consulta o checklist. O balcão opera a agenda de todos e pode enviar uma proposta de remarcação, após conferir o cliente e confirmar o envio. Gerência, liderança e dono também consultam indicadores, relatórios e estoque. O horário original só muda após aceite do cliente e nova conferência de disponibilidade.
 - **Instagram Direct**: Leonel usa o mesmo motor para consultas públicas e encaminhamento. O painel de Conversas
   identifica o canal e o vínculo informado. O Direct respeita a janela de 24 h, com envio bloqueado por padrão.
   [Configuração e App Review](docs/instagram-direct-leonel.md).
@@ -211,6 +212,8 @@ A atualização de equipe acrescenta **Reuniões** (`/reunioes`), **Meu dia** (`
   (fica registrado quem entregou). Custo × faturamento (dono): custo = custo interno dos brindes entregues + saldo
   de prêmio usado; faturamento = o pago nas visitas em que o cliente usou um prêmio; mostra retorno por real e saldo
   ainda não usado. Antifraude: um cliente por telefone, um ID por prêmio, validade e situação, não entrega duas vezes.
+- **Roleta da campanha da rádio**: `/c/roleta/estacao-alto-vale` e `/c/roleta/instagram-black` usam o mesmo jogo associado ao segmento frio. Uma jogada de divulgação por cliente, com atribuição ao primeiro link que liberou o giro. A aba **Conversas → Roleta da campanha** mostra as etapas por origem. Resgate junto de um atendimento, inclusive uso de crédito. A campanha ativa retoma uma vez, após três horas sem avanço, quem aceitou ajuda e ainda tem prêmio válido sem atendimento marcado. O Leonel oferece para agendar no WhatsApp e vincula o prêmio após a confirmação. O contato usa três balões separados, com pausa e interrupção se a pessoa responder. Fora da janela da API oficial, a sequência usa três modelos aprovados.
+- **Campeonato Black** (`/campeonato`): duplas, placar restrito ao dono, boletim semanal, apuração de checklist e convite no pós-visita. [Validação e ativação](docs/campeonato-black.md).
 - **Checklist** (`/checklist`, dono e recepção): tarefas por função (diarista, barbeiro, gerente) e dia da semana;
   de manhã cada pessoa recebe a lista no WhatsApp com link sem login (`/t/<código>`), à noite sai o resumo das
   pendências. O gerente valida (ganha pontos) ou dá "re" (marcou sem fazer: perde pontos e a tarefa volta). Faixas

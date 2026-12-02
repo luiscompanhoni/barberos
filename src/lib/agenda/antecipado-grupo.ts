@@ -31,7 +31,7 @@ export async function grupoParaAntecipar(tx: Prisma.TransactionClient, clienteId
     if (ag.antecipado?.status === "PENDENTE") throw new ErroNegocio(AVISO_PREMIO_CONFERENCIA, 409, "antecipado_conferencia");
     throw new ErroNegocio(AVISO_PREMIO_BALCAO, 409, "premio_balcao");
   }
-  if (grupo.some(a => a.assinaturaId && a.precoCentavos > 0)) throw new ErroNegocio("Confira os valores cobertos pelo plano antes de pagar.", 409, "nao_pode");
+  if (grupo.some(a => a.assinaturaId && a.precoCentavos > 0 && !a.agendaEspecial)) throw new ErroNegocio("Confira os valores cobertos pelo plano antes de pagar.", 409, "nao_pode");
   if (grupo.some(a => a.clienteId !== clienteId || a.barbeiroId !== ag.barbeiroId || !["MARCADO", "CONFIRMADO"].includes(a.status) || +a.inicio <= Date.now()) || ag.adicionais.some(a => a.origem !== "SITE" || a.antecipado)) {
     throw new ErroNegocio("O atendimento foi alterado. Atualize seus horários ou pague no balcão.", 409, "nao_pode");
   }

@@ -7,12 +7,19 @@ export const tokenDaJornada = (segmento: SegmentoLeonel, sufixo: string) => `${p
 export const CAMPANHA_TESTE_FRIO = "teste-automatico-leonel-frio";
 export const PREFIXO_TESTE_FRIO = "rott_";
 export const ehTokenTesteFrio = (token: string) => /^rott_[a-f0-9]{32}$/.test(token);
+const PREFIXO_CAMPANHA_TESTE_FRIO = CAMPANHA_TESTE_FRIO + "-";
+export const idReenvioTesteFrio = (token: string) => ehTokenTesteFrio(token)
+  ? PREFIXO_CAMPANHA_TESTE_FRIO + token.slice(PREFIXO_TESTE_FRIO.length) : null;
+export const campanhaDeTesteFrio = (id: string) => id === CAMPANHA_TESTE_FRIO
+  || (id.startsWith(PREFIXO_CAMPANHA_TESTE_FRIO) && /^[a-f0-9]{32}$/.test(id.slice(PREFIXO_CAMPANHA_TESTE_FRIO.length)));
 export const tokenDeConvite = (token: string) => /^(?:app|appq|appm|rotf|rotm|rott)_[a-f0-9]{32}$/.test(token);
 export const ehJornadaComRoleta = (token: string) => /^rot[fmt]_[a-f0-9]{32}$/.test(token);
 export const ehJornadaLeonel = (token: string) => tokenDeConvite(token) && !token.startsWith("app_");
 
 export function permiteRoletaTeste(token: string, campanha: { id: string; status: string; jogo: { tipo: string } | null }, lote: number) {
-  return ehTokenTesteFrio(token) && campanha.id === CAMPANHA_TESTE_FRIO && campanha.status === "PAUSADA" && lote === 0 && campanha.jogo?.tipo === "ROLETA";
+  const reenvioId = idReenvioTesteFrio(token);
+  return reenvioId !== null && (campanha.id === CAMPANHA_TESTE_FRIO || campanha.id === reenvioId)
+    && campanha.status === "PAUSADA" && lote === 0 && campanha.jogo?.tipo === "ROLETA";
 }
 
 export function destinoDaJornada(token: string) {

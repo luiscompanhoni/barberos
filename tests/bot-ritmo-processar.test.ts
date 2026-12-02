@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ entrada: vi.fn(), enviar: vi.fn(), digitando: vi.fn(), modelo: vi.fn(), cfg: vi.fn(), piloto: vi.fn(), conversa: vi.fn(), carregar: vi.fn(), update: vi.fn(), mensagens: vi.fn(), equipe: vi.fn(), provedor: vi.fn(), depois: vi.fn() }));
+const m = vi.hoisted(() => ({ transicao: vi.fn(), ultima: vi.fn(), nota: vi.fn(), entrada: vi.fn(), enviar: vi.fn(), digitando: vi.fn(), modelo: vi.fn(), cfg: vi.fn(), piloto: vi.fn(), conversa: vi.fn(), carregar: vi.fn(), update: vi.fn(), mensagens: vi.fn(), equipe: vi.fn(), provedor: vi.fn(), depois: vi.fn() }));
 vi.mock("next/server", async (original) => ({ ...await original<typeof import("next/server")>(), after: m.depois }));
 vi.mock("@/lib/whatsapp/conversas", () => ({ registrarEntrada: m.entrada, enviarNaConversa: m.enviar }));
 vi.mock("@/lib/whatsapp/canal", async original => ({ ...await original<typeof import("@/lib/whatsapp/canal")>(), provedorWhatsApp: m.provedor }));
@@ -13,8 +13,12 @@ vi.mock("@/lib/whatsapp/piloto", () => ({ estadoPiloto: m.piloto }));
 vi.mock("@/lib/whatsapp/teste-equipe", async (original) => ({ ...await original<typeof import("@/lib/whatsapp/teste-equipe")>(), destinatarioTesteEquipe: m.equipe }));
 vi.mock("@/lib/eventos", () => ({ publicar: vi.fn() }));
 vi.mock("@/lib/db", () => ({ db: {
+  acessoWhatsAppEquipe: { findUnique: vi.fn(async () => null) },
+  usuario: { findMany: vi.fn(async () => []) },
+  comandoWhatsAppEquipe: { findFirst: vi.fn(async () => null) },
   entrevistaRecrutamento: { findUnique: vi.fn(async () => null) }, cliente: { findUnique: vi.fn(async () => null) },
   conversa: { findUnique: m.conversa, findUniqueOrThrow: m.carregar, update: m.update }, mensagem: { findMany: m.mensagens, create: vi.fn() },
+  $transaction: (fn: (tx: object) => unknown) => fn({ conversa: { updateMany: m.transicao }, mensagem: { findFirst: m.ultima, create: m.nota } }),
 } }));
 vi.mock("@/lib/bot/entrevistas", () => ({ processarBotEntrevista: vi.fn(), registroSeguroEntrevista: (s: string) => s, contemConviteEntrevista: () => false, comandoReservadoEntrevista: () => false }));
 import { receberMensagem } from "@/lib/bot/processar";
@@ -36,6 +40,7 @@ beforeEach(() => {
   m.entrada.mockImplementation(async (e: { wamid?: string; optOut: boolean; timestampCloud?: number }) => {
     if (e.wamid && vistos.has(e.wamid)) return null;
     if (e.wamid) vistos.add(e.wamid);
+    m.ultima.mockResolvedValue({ wamid: e.wamid, criadoEm: new Date(), id: e.wamid });
     const enviadaEm = new Date(e.timestampCloud ?? Date.now());
     if (enviadaEm >= conversa.ultimaEntradaEm) conversa.ultimaEntradaEm = enviadaEm;
     if (e.optOut) conversa.recusaAutomaticas = true;
@@ -44,7 +49,12 @@ beforeEach(() => {
   m.conversa.mockImplementation(async () => ({ ...conversa }));
   m.carregar.mockImplementation(async () => ({ ...conversa }));
   m.update.mockImplementation(async (q: { data: Partial<typeof conversa> }) => Object.assign(conversa, q.data));
-  m.mensagens.mockResolvedValue([{ autor: "CLIENTE", criadoEm: new Date(), texto: "pedido" }]);
+  m.transicao.mockImplementation(async ({ where, data }): Promise<{ count: number }> => {
+    if (where.estado !== conversa.estado || +where.ultimaEntradaEm !== +conversa.ultimaEntradaEm) return { count: 0 };
+    Object.assign(conversa, data);
+    return { count: 1 };
+  });
+  m.mensagens.mockImplementation(async (q) => q?.where?.autor === "EQUIPE" ? [] : [{ autor: "CLIENTE", criadoEm: new Date(), texto: "pedido" }]);
   m.cfg.mockResolvedValue({ botAtivo: true, fuso: "America/Sao_Paulo", janelaAgendamentoDias: 30 });
   m.piloto.mockResolvedValue(null); m.equipe.mockResolvedValue(false); m.provedor.mockReturnValue("evolution");
   m.enviar.mockResolvedValue({ ok: true });
@@ -54,6 +64,113 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 describe("cadência cancelável do atendimento", () => {
+  it("acolhe o primeiro pedido genérico por atendente sem desligar o bot", async () => {
+    m.provedor.mockReturnValue("simulador");
+    await receberMensagem(recebida("triagem", "Posso falar com um atendente?"));
+    expect(m.modelo).not.toHaveBeenCalled();
+    expect(m.enviar).toHaveBeenCalledWith("c1", expect.stringContaining("Me conta o que tu precisa"), "BOT", expect.anything());
+    expect(conversa.estado).toBe("BOT");
+  });
+
+  it("aproveita o assunto já informado antes de pedir atendente", async () => {
+    m.provedor.mockReturnValue("simulador");
+    const time = new Date();
+    m.mensagens.mockResolvedValue([
+      { autor: "CLIENTE", wamid: "atendente-com-assunto", criadoEm: time, texto: "Falar com um atendente" },
+      { autor: "CLIENTE", criadoEm: time, texto: "Quero um corte amanhã" },
+    ]);
+    await receberMensagem(recebida("atendente-com-assunto", "Falar com um atendente"));
+    expect(m.modelo).toHaveBeenCalledWith(expect.objectContaining({ contexto: expect.stringContaining("Quero um corte amanhã") }));
+    expect(m.enviar).not.toHaveBeenCalledWith("c1", expect.stringContaining("Me conta o que tu precisa"), "BOT", expect.anything());
+    expect(conversa.estado).toBe("BOT");
+  });
+
+  it("entrega os dados do balão anterior quando o próximo chega antes da resposta", async () => {
+    m.provedor.mockReturnValue("simulador");
+    const primeiro = receberMensagem(recebida("primeiro-rapido", "Quero corte e barba"));
+    m.mensagens.mockResolvedValue([
+      { autor: "CLIENTE", wamid: "segundo-rapido", criadoEm: new Date(), texto: "amanhã às 10h" },
+      { autor: "CLIENTE", wamid: "primeiro-rapido", criadoEm: new Date(Date.now() - 1000), texto: "Quero corte e barba" },
+    ]);
+    const segundo = receberMensagem(recebida("segundo-rapido", "amanhã às 10h"));
+    await Promise.all([primeiro, segundo]);
+    const ultimoTurno = m.modelo.mock.calls.at(-1)?.[0];
+    expect(ultimoTurno).toMatchObject({ contexto: expect.stringContaining("Quero corte e barba"), texto: "amanhã às 10h" });
+    expect(m.enviar).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    ["Quero falar com uma pessoa, sem o bot", false],
+    ["Atendente agora", false],
+    ["Recepção agora", false],
+    ["Posso falar com um atendente?", true],
+  ])("transfere sem pedir outro dado quando recebe %s", async (texto, houveTriagem) => {
+    m.provedor.mockReturnValue("simulador");
+    if (houveTriagem) m.mensagens.mockImplementation(async ({ where }) => where.autor === "EQUIPE" ? [] : [
+      { autor: "CLIENTE", wamid: "agora-humano", criadoEm: new Date(), texto },
+      { autor: "BOT", wamid: "ultima-triagem", criadoEm: new Date(Date.now() - 1000),
+        texto: "Me conta o que tu precisa que eu tento resolver por aqui. Se preferir a recepção, é só dizer que quer falar com uma pessoa." },
+    ]);
+    await receberMensagem(recebida("agora-humano", texto));
+    expect(m.modelo).not.toHaveBeenCalled();
+    expect(conversa.estado).toBe("HUMANO");
+    expect(m.nota).toHaveBeenCalledOnce();
+    expect(m.enviar).toHaveBeenCalledWith("c1", "Pedi para a equipe continuar por aqui.", "BOT", expect.anything());
+  });
+
+  it("preserva a mensagem mais nova se o atendimento mudar entre a leitura e a transferência", async () => {
+    m.provedor.mockReturnValue("simulador");
+    m.transicao.mockResolvedValueOnce({ count: 0 });
+    await receberMensagem(recebida("agora-humano", "Quero falar com uma pessoa, sem o bot"));
+    expect(conversa.estado).toBe("BOT");
+    expect(m.nota).not.toHaveBeenCalled();
+    expect(m.enviar).not.toHaveBeenCalled();
+  });
+
+  it("reaproveita contexto de uma devolução ao bot, com links e códigos omitidos", async () => {
+    m.provedor.mockReturnValue("simulador");
+    const time = new Date();
+    m.mensagens.mockResolvedValue([
+      { autor: "CLIENTE", wamid: "depois", criadoEm: time, texto: "Prefiro a tarde" },
+      { autor: "NOTA", criadoEm: time, texto: "Recepção devolveu a conversa para o bot." },
+      { autor: "NOTA", criadoEm: time, texto: "observação interna sensível" },
+      { autor: "EQUIPE", criadoEm: time, texto: "Vamos ver sua barba sexta. Código de acesso: 123456 https://appblackbarber.com/link-privado" },
+      { autor: "EQUIPE", erro: "falhou", criadoEm: time, texto: "Fala humana que não foi entregue" },
+    ]);
+    await receberMensagem(recebida("depois", "Prefiro a tarde"));
+    const turno = m.modelo.mock.calls.at(-1)?.[0];
+    expect(turno.contexto).toContain("Vamos ver sua barba sexta.");
+    expect(turno.contexto).not.toMatch(/123456|link-privado|observação interna|não foi entregue/);
+    expect(turno.historico).toEqual([]);
+  });
+
+  it.each(["evolution", "direct"] as const)("entrega o link do app no mesmo canal %s sem chamar o modelo", async canal => {
+    vi.stubEnv("SITE_URL", "https://appblackbarber.com");
+    const entrada = recebida("pedido-do-app", "Me manda o link do app novo?");
+    const timestamp = Date.now();
+    const dadosDirect = canal === "direct" ? { whatsappDirect: true as const, waId: telefone, timestampCloud: timestamp } : {};
+    m.entrada.mockResolvedValueOnce({ ...conversa, whatsappDirect: canal === "direct", conviteApp: null });
+    m.enviar.mockResolvedValue({ ok: true, wamid: "resposta-do-app" });
+
+    const turno = receberMensagem({ ...entrada, ...dadosDirect });
+    await vi.runAllTimersAsync();
+    await turno;
+
+    const opcoes = { digitandoMs: 0, respostaAtendimento: true, pararSeHumano: true,
+      ...(canal === "direct" ? { respostaDirect: { waId: telefone, timestamp } } : {}) };
+    expect(m.modelo).not.toHaveBeenCalled();
+    expect(m.enviar).toHaveBeenCalledTimes(2);
+    expect(m.enviar).toHaveBeenNthCalledWith(1, "c1", expect.stringContaining("INSTALAR APP"), "BOT", opcoes);
+    expect(m.enviar).toHaveBeenNthCalledWith(2, "c1", "https://appblackbarber.com/c/entrar?confirmar=1", "BOT", opcoes);
+    expect(conversa.estado).toBe("BOT");
+  });
+
+  it("mantém com a equipe uma conversa já assumida mesmo quando pedem o app", async () => {
+    conversa.estado = "HUMANO";
+    await receberMensagem(recebida("pedido-com-equipe", "Me manda o link do app novo?"));
+    expect(m.enviar).not.toHaveBeenCalled();
+    expect(m.modelo).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["false", "/c/dezembro-gratis", false], ["false", "/c/planos", true], ["true", "/c/dezembro-gratis", true],
   ])("flag %s com histórico de %s preservado=%s", async (flag, caminho, preservar) => {

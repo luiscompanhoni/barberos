@@ -1,4 +1,3 @@
-import { revalidarCoberturaEquipe } from "./cobertura-equipe";
 import { aoCancelarHorario } from "./antecipado";
 import { Prisma, type TipoExcecao } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -220,7 +219,7 @@ export async function fecharAgenda(
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cadeira:${cadeiraId}`}))`;
       }
       const vigentes = await tx.agendamento.findMany({ where: { barbeiroId, status: { in: [...STATUS_ATIVOS].filter(s => s !== "CONCLUIDO") }, inicio: { lt: p.fim }, fim: { gt: p.inicio } } });
-      if (vigentes.length !== afetados.length || vigentes.some(a => !afetados.some(b => b.id === a.id && +b.inicio === +a.inicio && +b.fim === +a.fim && b.status === a.status))) throw new ErroNegocio("A agenda mudou. Confira os atendimentos afetados novamente.", 409);
+      if (vigentes.length !== afetados.length || vigentes.some(a => !afetados.some(b => b.id === a.id && +b.inicio === +a.inicio && +b.fim === +a.fim && b.status === a.status && b.clienteId === a.clienteId))) throw new ErroNegocio("A agenda mudou. Confira os atendimentos afetados novamente.", 409);
       await validarGruposNoFechamento(tx, vigentes);
       for (const a of afetados) {
         const r = res.get(a.id)!;
@@ -240,12 +239,6 @@ export async function fecharAgenda(
           if (!destino.ativo) throw new ErroNegocio("O barbeiro de destino está inativo.");
           await validarHorarioCliente(tx, a.clienteId, { inicio: +a.inicio, fim: +a.fim }, [a.id]);
           await validarCadeira(tx, destino.cadeiraId, { inicio: +a.inicio, fim: +a.fim }, a.id, cfg.intervaloEntreClientes);
-          const vigente = vigentes.find(item => item.id === a.id)!;
-          if (vigente.assinaturaId && await tx.ofertaDezembroAdesao.findUnique({
-            where: { assinaturaId: vigente.assinaturaId }, select: { assinaturaId: true },
-          })) {
-            await revalidarCoberturaEquipe(tx, vigente, { barbeiroId: r.barbeiroDestinoId, inicio: +vigente.inicio, fuso: cfg.fuso });
-          }
           await tx.agendamento.update({ where: { id: a.id }, data: { barbeiroId: r.barbeiroDestinoId, cadeiraId: destino.cadeiraId } });
           await auditar(tx, ator.usuarioId, "transferir_por_fechamento", "agendamento", a.id, { para: r.barbeiroDestinoId });
           tocados.add(r.barbeiroDestinoId);
@@ -279,9 +272,10 @@ export async function reabrirAgenda(bloqueioId: string, ator: Sessao) {
   if (!b) throw naoEncontrado("Bloqueio");
   exigirGestaoBarbeiro(ator, b.barbeiroId);
   await exigirPermissao(ator, "bloquear_agenda");
-  if (ator.papel === "BARBEIRO") throw proibido();
   await db.$transaction(async (tx) => {
-    await tx.bloqueio.delete({ where: { id: bloqueioId } });
+    await travarBarbeiro(tx, b.barbeiroId);
+    const removidos = await tx.bloqueio.deleteMany({ where: { id: bloqueioId, barbeiroId: b.barbeiroId } });
+    if (!removidos.count) throw naoEncontrado("Bloqueio");
     await auditar(tx, ator.usuarioId, "reabrir_agenda", "bloqueio", bloqueioId);
   });
   publicar({ tipo: "agenda", barbeiroIds: [b.barbeiroId], datas: [] });

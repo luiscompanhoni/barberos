@@ -3,6 +3,9 @@ import { FormularioLogin } from "@/components/login/FormularioLogin";
 import { configuracao } from "@/lib/agenda/carregar";
 import { modoCodigoNaTela } from "@/lib/auth/otp";
 import { provedoresDisponiveis } from "@/lib/auth/social-provedores";
+import { cookies } from "next/headers";
+import { JornadaStories } from "@/components/stories/JornadaStories";
+import { COOKIE_STORIES } from "@/lib/stories/rotas";
 
 // Nome da barbearia vem do banco: nao pode ser gerada no build.
 export const dynamic = "force-dynamic";
@@ -19,7 +22,8 @@ export async function generateMetadata({ searchParams }: PageProps<"/c/entrar">)
 export default async function EntrarCliente({ searchParams }: PageProps<"/c/entrar">) {
   const conviteApp = await tokenNaUrl(searchParams);
   const cfg = await configuracao();
-  return (
+  return <>
+    {(await cookies()).has(COOKIE_STORIES) && <JornadaStories temCookie />}
     <FormularioLogin
       area="cliente"
       titulo={cfg.nomeBarbearia}
@@ -28,5 +32,5 @@ export default async function EntrarCliente({ searchParams }: PageProps<"/c/entr
       destinoPadrao={conviteApp ? "/c/agendar" : "/c"} codigoDisponivel={modoCodigoNaTela() || process.env.OTP_PROVIDER === "whatsapp"}
       provedoresSociais={provedoresDisponiveis()}
     />
-  );
+  </>;
 }

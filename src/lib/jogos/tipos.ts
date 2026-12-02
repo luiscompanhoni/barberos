@@ -6,13 +6,15 @@ export type TipoJogo = "ROLETA" | "CAIXA" | "RASPADINHA";
 export type TipoPremio = "CREDITO" | "BRINDE" | "SERVICO" | "DESCONTO" | "NADA";
 export type Raridade = "COMUM" | "RARO" | "EPICO" | "LENDARIO";
 export type StatusPremio = "DISPONIVEL" | "RESERVADO" | "UTILIZADO" | "EXPIRADO" | "CANCELADO";
-export type OrigemJogada = "ATENDIMENTO" | "GRATIS" | "CAMPANHA" | "INDICACAO" | "ANIVERSARIO" | "ASSINATURA" | "MANUAL" | "AVALIACAO";
+export type OrigemJogada = "ATENDIMENTO" | "GRATIS" | "CAMPANHA" | "INDICACAO" | "ANIVERSARIO" | "ASSINATURA" | "MANUAL" | "AVALIACAO" | "ESTREIA";
+
+export const LIMITE_NOME_PREMIO = 60;
 
 /** Icones desenhados na tela (lista fixa). */
 export const ICONES = ["dinheiro", "presente", "tesoura", "navalha", "pomada", "bebida", "coroa", "barba", "desconto", "estrela", "pente", "poste", "bigode", "nada"] as const;
 export type Icone = (typeof ICONES)[number];
 
-export type FatiaRoleta = { id: string; rotulo: string; cor: string; icone: string; tipo: TipoPremio; raridade: Raridade };
+export type FatiaRoleta = { peso?: number; rarissimo?: boolean; valorCentavos?: number; id: string; rotulo: string; cor: string; icone: string; tipo: TipoPremio; raridade: Raridade };
 export type CelulaRaspadinha = { simbolo: string; rotulo: string; icone: string };
 
 /** O que a tela anima (decidido no servidor antes da animacao). */
@@ -77,6 +79,8 @@ export type JogoCliente = {
   multiplicador: number;
   /** Jogadas que o cliente pode fazer agora. */
   fichas: number;
+  /** Durante a estreia há uma jogada por jogo participante. */
+  estreia?: boolean;
   proximaGratisEm: string | null;
   /** Como ganhar mais jogadas (textos curtos). */
   comoGanhar: string[];
@@ -104,6 +108,8 @@ export const ROTULO_STATUS: Record<StatusPremio, string> = {
 };
 
 export const ROTULO_RARIDADE: Record<Raridade, string> = { COMUM: "Comum", RARO: "Raro", EPICO: "Épico", LENDARIO: "Lendário" };
+
+export const RESUMO_ESTREIA = "Na sua estreia, você tem um giro na roleta, uma caixa rara e uma raspadinha. Uma das três jogadas dá prêmio.";
 
 /** "R$ 10 no saldo", "Corte grátis", "15% de desconto"... */
 export function descricaoPremio(p: { tipo: TipoPremio; rotulo: string; valorCentavos: number; percentual: number }) {

@@ -1,11 +1,15 @@
 import { jornadaAceitaLembrete } from "@/lib/convites/confirmar";
+import { falhaTecnicaDeAtendimento } from "./triagem-atendimento";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { ErroNegocio } from "@/lib/erros";
 import { configuracao } from "@/lib/agenda/carregar";
 import { horariosDisponiveis } from "@/lib/agenda/consultas";
+import { duracaoNoHorario } from "@/lib/agenda/disponibilidade";
+import { premioDivulgacaoParaReserva } from "@/lib/jogos/divulgacao-reserva";
 import { agendarPeloCliente, cancelarPeloCliente, confirmarPeloCliente, proximosDoCliente, remarcarPeloCliente } from "@/lib/agenda/cliente";
+import { enviarAvisosNovoAgendamento } from "@/lib/notificacoes/envio-agendamento";
 import { executarAssinatura, FERRAMENTAS_ASSINATURA, NOMES_ASSINATURA } from "./ferramentas-assinatura";
 import { executarCrescimento, FERRAMENTAS_CRESCIMENTO, NOMES_CRESCIMENTO } from "./ferramentas-crescimento";
 import { executarPagamento, FERRAMENTAS_PAGAMENTO, NOMES_PAGAMENTO } from "./ferramentas-pagamento";
@@ -15,18 +19,18 @@ import { dataLocal, hhmmParaMin, instanteLocal, minParaHhmm, minutosLocal, somar
 import { atualizarPreferencia, travarPreferencia } from "@/lib/whatsapp/preferencia";
 import { orientarRemarcacaoGrupo } from "./remarcacao-grupo";
 import { duasVagas } from "./escolha-horario";
-import { descreverData, descreverLembrete } from "./detalhes-agenda";
-import { FERRAMENTA_ATENDENTE, transferirComResumo } from "./handoff";
-/** Quem esta conversando: o bot so enxerga e altera os dados deste telefone. */
+import { descreverData, descreverLembrete, resumirReserva } from "./detalhes-agenda";
+import { FERRAMENTA_ATENDENTE, transferirComNota, transferirComResumo, type TurnoDeTransferencia } from "./handoff";
 export type ContextoBot = {
   conversaId: string;
   telefone: string;
   nomePerfil: string | null;
   textoEntrada?: string | null;
+  textoConfirmacaoReserva?: string | null;
   entradaId?: string;
+  transferencia?: TurnoDeTransferencia & { agendaExternaAtiva?: boolean; assuntoPendente?: string };
 };
-type Ferramenta = Anthropic.Beta.BetaTool;
-export const FERRAMENTAS: Ferramenta[] = [
+export const FERRAMENTAS: Anthropic.Beta.BetaTool[] = [
   {
     name: "listar_servicos",
     description: "Lista os serviços da barbearia com preço, duração e quais barbeiros fazem cada um.",
@@ -64,7 +68,9 @@ export const FERRAMENTAS: Ferramenta[] = [
         nome_cliente: { type: "string", description: "Nome do cliente, obrigatório se ele ainda não tem cadastro" },
         qualquer_barbeiro: { type: "boolean", description: "true se o cliente disse que tanto faz o barbeiro" },
         avulso: { type: "boolean", description: "true só se o cliente aceitou pagar avulso depois que a regra do plano bloqueou" },
+        preco_confirmado_centavos: { type: "integer", description: "Obrigatório para horário especial: valor total consultado e aceito pelo cliente, em centavos. Só preencha depois do aceite." },
         servicos_adicionais: { type: "array", items: { type: "string" } },
+        usar_premio_roleta: { type: "boolean", description: "Só use true se o cliente confirmou usar o prêmio da campanha neste atendimento." },
       },
       required: ["servico_id", "barbeiro_id", "data", "horario"],
       additionalProperties: false,
@@ -97,6 +103,7 @@ export const FERRAMENTAS: Ferramenta[] = [
         horario: { type: "string", description: "HH:MM (24h)" },
         barbeiro_id: { type: "string", description: "Opcional: trocar de barbeiro" },
         avulso: { type: "boolean", description: "true só se o cliente aceitou pagar avulso depois que a regra do plano bloqueou" },
+        preco_confirmado_centavos: { type: "integer", description: "Obrigatório para horário especial: valor total consultado e aceito pelo cliente, em centavos. Só preencha depois do aceite." },
       },
       required: ["agendamento_id", "data", "horario"],
       additionalProperties: false,
@@ -151,48 +158,42 @@ export const FERRAMENTAS: Ferramenta[] = [
   ...FERRAMENTAS_PAGAMENTO,
   ...FERRAMENTAS_OPERACAO,
 ];
-
 const zData = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const zHora = z.string().regex(/^\d{1,2}:\d{2}$/);
 const ENTRADAS = {
   consultar_horarios: z.object({ data: zData, servico_id: z.string(), barbeiro_id: z.string().optional(), periodo: z.enum(["MANHA", "TARDE", "NOITE"]).optional(),
     horario_preferido: zHora.optional(), servicos_adicionais: z.array(z.string()).max(5).optional() }),
-  agendar: z.object({ servico_id: z.string(), barbeiro_id: z.string(), data: zData, horario: zHora, nome_cliente: z.string().optional(), qualquer_barbeiro: z.boolean().optional(), avulso: z.boolean().optional(), servicos_adicionais: z.array(z.string()).max(5).optional() }),
+  agendar: z.object({ servico_id: z.string(), barbeiro_id: z.string(), data: zData, horario: zHora, nome_cliente: z.string().optional(), qualquer_barbeiro: z.boolean().optional(), avulso: z.boolean().optional(), preco_confirmado_centavos: z.number().int().nonnegative().optional(), usar_premio_roleta: z.boolean().optional(), servicos_adicionais: z.array(z.string()).max(5).optional() }),
   cancelar_agendamento: z.object({ agendamento_id: z.string() }),
-  remarcar_agendamento: z.object({ agendamento_id: z.string(), data: zData, horario: zHora, barbeiro_id: z.string().optional(), avulso: z.boolean().optional() }),
+  remarcar_agendamento: z.object({ agendamento_id: z.string(), data: zData, horario: zHora, barbeiro_id: z.string().optional(), avulso: z.boolean().optional(), preco_confirmado_centavos: z.number().int().nonnegative().optional() }),
   salvar_nome: z.object({ nome: z.string().trim().min(2).max(60) }),
   chamar_atendente: z.object({ motivo: z.string().max(300), resumo: z.string().max(900).optional() }),
   confirmar_presenca: z.object({ agendamento_id: z.string() }),
   receber_mensagens: z.object({ receber: z.boolean() }),
   salvar_perfil: z.object({ data_nascimento: zNascimento.optional(), origem: z.enum(ORIGENS_CLIENTE).optional(), origem_detalhe: z.string().trim().max(80).optional() }),
 };
-
 const reais = (c: number) => `R$ ${(c / 100).toFixed(2).replace(".", ",")}`;
-
-export type ResultadoFerramenta = { texto: string; erro?: boolean; passouParaHumano?: boolean };
+export type ResultadoFerramenta = { texto: string; erro?: boolean; passouParaHumano?: boolean; precisaEquipe?: boolean };
 /** Executa uma ferramenta; erros de regra viram texto para o modelo explicar ao cliente. */
 export async function executarFerramenta(nome: string, entrada: unknown, ctx: ContextoBot): Promise<ResultadoFerramenta> {
   try {
     return await executar(nome, entrada, ctx);
   } catch (e) {
     if (e instanceof ErroNegocio && e.codigo === "confirmacao_equipe") {
-      await db.$transaction(async tx => {
-        await tx.conversa.update({ where: { id: ctx.conversaId }, data: { estado: "HUMANO" } });
-        await tx.mensagem.create({ data: { conversaId: ctx.conversaId, autor: "NOTA", texto: "Agenda em transição: conferir e confirmar o horário no Cash Barber antes de responder ao cliente." } });
-      });
+      if (!await transferirComNota(ctx.conversaId, "Agenda em transição: conferir e confirmar o horário no Cash Barber antes de responder ao cliente.", ctx.transferencia)) {
+        return { texto: "O atendimento já mudou. Aguarde a próxima mensagem.", erro: true };
+      }
       return { texto: `${e.message} A conversa foi encaminhada à equipe. Não confirme reserva, remarcação ou cancelamento.`, passouParaHumano: true };
     }
-    if (e instanceof ErroNegocio) return { texto: e.message, erro: true };
+    if (e instanceof ErroNegocio) return { texto: e.message, erro: true, ...(["limite_faltas", "prazo_alteracao", "comanda_existente"].includes(e.codigo ?? "") && { precisaEquipe: true }) };
     if (e instanceof z.ZodError) return { texto: `Parametros inválidos: ${e.issues.map((i) => i.path.join(".")).join(", ")}`, erro: true };
-    console.error(`[bot] ferramenta ${nome} falhou:`, e);
-    return { texto: "Erro interno ao executar a ação. Peça desculpas e ofereça chamar um atendente.", erro: true };
+    console.error(`[bot] ferramenta ${nome} falhou:`, e instanceof Error ? e.name : "Erro");
+    return falhaTecnicaDeAtendimento(nome);
   }
 }
-
 async function clienteDaConversa(ctx: ContextoBot) {
   return db.cliente.findUnique({ where: { telefone: ctx.telefone } });
 }
-
 async function executar(nome: string, entrada: unknown, ctx: ContextoBot): Promise<ResultadoFerramenta> {
   if (NOMES_ASSINATURA.has(nome)) return executarAssinatura(nome, entrada, ctx);
   if (NOMES_CRESCIMENTO.has(nome)) return executarCrescimento(nome, entrada, ctx);
@@ -228,18 +229,18 @@ async function executar(nome: string, entrada: unknown, ctx: ContextoBot): Promi
       if (e.data > somarDias(hoje, cfg.janelaAgendamentoDias)) {
         return { texto: `Só da para agendar até ${cfg.janelaAgendamentoDias} dias à frente.`, erro: true };
       }
-      const r = await horariosDisponiveis({ data: e.data, servicoId: e.servico_id, servicosAdicionais: e.servicos_adicionais, barbeiroId: e.barbeiro_id, paraCliente: true });
+      const cliente = await clienteDaConversa(ctx);
+      const r = await horariosDisponiveis({ data: e.data, servicoId: e.servico_id, servicosAdicionais: e.servicos_adicionais,
+        barbeiroId: e.barbeiro_id, paraCliente: true, clienteId: cliente?.id });
       if (!r.length) return { texto: "Nenhum barbeiro faz esse serviço (confira o servico_id em listar_servicos).", erro: true };
       const horarios = duasVagas(r.flatMap((b) => b.horarios.map(h => ({
-        barbeiro_id: b.barbeiroId, nome: b.nome, preco: reais(b.precoCentavos), duracao_min: b.duracaoMin,
+        barbeiro_id: b.barbeiroId, nome: b.nome, preco: reais(b.especiaisPorHorario?.[h]?.precoCentavos ?? b.precoCentavos),
+        ...(b.especiaisPorHorario?.[h] ? { horario_especial: true, adicional_pelo_plano: b.especiaisPorHorario[h].peloPlano } : {}),
+        duracao_min: duracaoNoHorario(b, h),
         minuto: minutosLocal(Date.parse(h), cfg.fuso),
       }))), e.periodo, e.horario_preferido ? hhmmParaMin(e.horario_preferido) : undefined);
-      return {
-        texto: JSON.stringify({
-          data: e.data, dia: descreverData(e.data),
-          opcoes: horarios.map(({ minuto, ...v }) => ({ ...v, horario: minParaHhmm(minuto) })),
-        }),
-      };
+      const opcoes = horarios.map(({ minuto, ...v }) => ({ ...v, horario: minParaHhmm(minuto) }));
+      return { texto: JSON.stringify({ data: e.data, dia: descreverData(e.data), opcoes }) };
     }
     case "agendar": {
       const e = ENTRADAS.agendar.parse(entrada);
@@ -249,8 +250,10 @@ async function executar(nome: string, entrada: unknown, ctx: ContextoBot): Promi
       const inicio = new Date(instanteLocal(e.data, hhmmParaMin(e.horario), cfg.fuso));
       if (cliente && !cliente.nome.trim()) await db.cliente.update({ where: { id: cliente.id }, data: { nome } });
       const ag = await agendarPeloCliente({
-        telefone: ctx.telefone, nome, barbeiroId: e.barbeiro_id, servicoId: e.servico_id, servicosAdicionais: e.servicos_adicionais, inicio, origem: "BOT", semPreferencia: e.qualquer_barbeiro, forcarAvulso: e.avulso,
+        premioId: e.usar_premio_roleta ? await premioDivulgacaoParaReserva(cliente?.id, inicio, [e.servico_id, ...(e.servicos_adicionais ?? [])]) : undefined,
+        telefone: ctx.telefone, nome, barbeiroId: e.barbeiro_id, servicoId: e.servico_id, servicosAdicionais: e.servicos_adicionais, inicio, origem: "BOT", semPreferencia: e.qualquer_barbeiro, forcarAvulso: e.avulso, precoEsperadoCentavos: e.preco_confirmado_centavos,
       });
+      await enviarAvisosNovoAgendamento(ag.id);
       await ligarConversaAoCliente(ctx);
       const det = await db.agendamento.findUniqueOrThrow({
         where: { id: ag.id },
@@ -258,7 +261,7 @@ async function executar(nome: string, entrada: unknown, ctx: ContextoBot): Promi
           adicionais: { include: { servico: { select: { nome: true } } } } },
       });
       return {
-        texto: `Agendado. id=${det.id}; ${[det, ...det.adicionais].map(a => a.servico.nome).join(" + ")} com ${det.barbeiro.nome}, ${descreverData(e.data)} às ${e.horario}; total a pagar: ${reais([det, ...det.adicionais].reduce((n, a) => n + (a.assinaturaId ? 0 : a.precoCentavos), 0))}.` +
+        texto: `Agendado. id=${det.id}; ${[det, ...det.adicionais].map(a => a.servico.nome).join(" + ")} com ${det.barbeiro.nome}, ${descreverData(e.data)} às ${e.horario}; ${e.usar_premio_roleta ? "valor do atendimento antes do prêmio" : "total a pagar"}: ${reais([det, ...det.adicionais].reduce((n, a) => n + a.precoCentavos, 0))}.` +
           descreverLembrete(det, cfg.lembreteMinutosAntes, !!cliente?.aceitaMensagens,
             !!cliente?.aceitaMensagens && await jornadaAceitaLembrete(ctx.conversaId, det).catch(() => false)),
       };
@@ -270,15 +273,7 @@ async function executar(nome: string, entrada: unknown, ctx: ContextoBot): Promi
       if (!lista.length) return { texto: "Nenhum horário marcado." };
       return {
         texto: JSON.stringify(
-          lista.map((a) => ({
-            agendamento_id: a.id,
-            servico: a.servico.nome,
-            barbeiro: a.barbeiro.nome,
-            data: descreverData(dataLocal(a.inicio, cfg.fuso)),
-            horario: minParaHhmm(minutosLocal(a.inicio, cfg.fuso)),
-            confirmado: a.status === "CONFIRMADO",
-            ...(a.assinaturaId ? { pelo_plano: true } : { valor: reais(a.precoCentavos), pago_antes: a.antecipado?.status === "PAGO" }),
-          })),
+          lista.map(a => resumirReserva(a, cfg.fuso)),
         ),
       };
     }
@@ -296,9 +291,9 @@ async function executar(nome: string, entrada: unknown, ctx: ContextoBot): Promi
       const orientacao = await orientarRemarcacaoGrupo(cliente.id, e.agendamento_id, cfg);
       if (orientacao) return orientacao;
       const inicio = new Date(instanteLocal(e.data, hhmmParaMin(e.horario), cfg.fuso));
-      const n = await remarcarPeloCliente(cliente.id, e.agendamento_id, inicio, e.barbeiro_id, e.avulso);
+      const n = await remarcarPeloCliente(cliente.id, e.agendamento_id, inicio, e.barbeiro_id, e.avulso, ...(e.preco_confirmado_centavos === undefined ? [] : [e.preco_confirmado_centavos]));
       const b = await db.barbeiro.findUniqueOrThrow({ where: { id: n.barbeiroId }, select: { nome: true } });
-      return { texto: `Remarcado para ${descreverData(e.data)} às ${e.horario} com ${b.nome}; ${n.assinaturaId ? "pelo plano" : reais(n.precoCentavos)}.` };
+      return { texto: `Remarcado para ${descreverData(e.data)} às ${e.horario} com ${b.nome}; ${n.assinaturaId && n.precoCentavos === 0 ? "pelo plano" : reais(n.precoCentavos)}.` };
     }
     case "confirmar_presenca": {
       const e = ENTRADAS.confirmar_presenca.parse(entrada);
@@ -335,7 +330,9 @@ async function executar(nome: string, entrada: unknown, ctx: ContextoBot): Promi
     }
     case "chamar_atendente": {
       const e = ENTRADAS.chamar_atendente.parse(entrada);
-      await transferirComResumo(ctx.conversaId, e.motivo, e.resumo);
+      if (!await transferirComResumo(ctx.conversaId, e.motivo, e.resumo, ctx.transferencia)) {
+        return { texto: "O atendimento já mudou. Aguarde a próxima mensagem.", erro: true };
+      }
       return { texto: "Conversa passada para a equipe com nota interna. Não prometa prazo e não continue ações ou ofertas.", passouParaHumano: true };
     }
     default:

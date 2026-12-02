@@ -1,6 +1,6 @@
 import { VisitaConvite } from "@/components/convites/VisitaConvite";
 import Link from "next/link";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { destinoAposLogin } from "@/lib/auth/destino";
 import { redirect } from "next/navigation";
 import { AvisoTermos } from "@/components/cliente/AvisoTermos";
@@ -15,6 +15,8 @@ import { VERSAO_TERMOS } from "@/lib/lgpd/textos";
 import { RegistroApp } from "@/components/notificacoes/RegistroApp";
 import { SinoNotificacoes } from "@/components/notificacoes/SinoNotificacoes";
 import { AberturaBlack } from "@/components/visual/AberturaBlack";
+import { JornadaStories } from "@/components/stories/JornadaStories";
+import { COOKIE_STORIES } from "@/lib/stories/rotas";
 
 export default async function LayoutCliente({ children }: { children: React.ReactNode }) {
   const s = await sessaoAtual();
@@ -27,6 +29,7 @@ export default async function LayoutCliente({ children }: { children: React.Reac
   // Funil das campanhas: entrou no app depois de receber a mensagem.
   if (s.clienteId) await marcarAppAberto(s.clienteId).catch((e) => console.error("[campanhas] app aberto", e));
   const cfg = await configuracao();
+  const acompanhaStory = (await cookies()).has(COOKIE_STORIES);
   // LGPD: quem ainda nao aceitou a versao atual dos termos ve o aviso (quem criou a conta no site ja aceitou).
   const [jogos, avaliacao, termos] = await Promise.all([
     db.jogo.count({ where: { ativo: true } }),
@@ -38,7 +41,8 @@ export default async function LayoutCliente({ children }: { children: React.Reac
     <div className="black-client-area flex min-h-full flex-1 flex-col pb-20">
       <a href="#conteudo-cliente" className="black-skip-link">Pular para o conteúdo</a>
       <VisitaConvite etapa="entrou" />
-      <RegistroApp area="cliente" />
+      <JornadaStories key={s.usuarioId} temCookie={acompanhaStory} areaCliente />
+      <RegistroApp area="cliente" usuarioId={s.usuarioId} />
       <header className="black-client-header sticky top-0 z-30 border-b border-zinc-200 bg-fundo/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-2xl items-center justify-between px-5 py-3">
           <Link href="/c"><Marca nome={cfg.nomeBarbearia} /></Link>

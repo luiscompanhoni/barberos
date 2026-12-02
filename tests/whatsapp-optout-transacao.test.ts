@@ -44,7 +44,7 @@ describe("registro transacional do pedido para parar", () => {
     expect(m.atualizacao).toHaveBeenCalledWith({ where: { id: "conversa" }, data: { naoLidas: { increment: 1 } } });
     expect(m.conversaOptOut).toHaveBeenCalledWith({
       where: { id: "conversa", OR: [{ ultimaEntradaEm: null }, { ultimaEntradaEm: { lt: ultimaEntradaEm } }] },
-      data: { ultimaEntradaEm },
+      data: { ultimaEntradaEm, whatsappDirect: false },
     });
   });
 

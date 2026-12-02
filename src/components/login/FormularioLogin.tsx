@@ -8,6 +8,7 @@ import { ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound, Smartphone, UserRound } f
 import { api, ErroApi } from "@/lib/cliente-api";
 import { CAMINHO_MEUS_HORARIOS, destinoAposLogin, destinoDoPerfil } from "@/lib/auth/destino";
 import { Marca } from "@/components/Marca";
+import { BotaoInstalarAppCliente } from "@/components/notificacoes/BotaoInstalarAppCliente";
 import { ConviteInstalacao } from "@/components/notificacoes/ConviteInstalacao";
 import { AcessosSociais } from "./AcessosSociais";
 import { CadastroSocial } from "./CadastroSocial";
@@ -199,7 +200,7 @@ function Formulario({ area, titulo, subtitulo, destinoPadrao, conviteApp, codigo
         </div>
 
         {precisaContaCliente && !erro && <p role="status" className="mt-4 text-sm">{AVISO_CONTA_CLIENTE}</p>}
-        {modo === "senha" && <ConviteInstalacao />}
+        {area === "cliente" ? <div className="mt-6"><BotaoInstalarAppCliente /></div> : modo === "senha" && <ConviteInstalacao />}
 
         {modo === "senha" && (
           <form onSubmit={entrar} className="mt-10 space-y-6">

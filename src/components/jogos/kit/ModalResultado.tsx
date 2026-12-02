@@ -27,17 +27,28 @@ export function CartaPremio({ p, grande = false, className = "", style }: { p: P
   );
 }
 
-export function ModalResultado({ jogada, aoFechar, campanha = false, jogarDeNovo, fichasRestantes, podeIndicar = true }: {
+const SEM_PREMIO = {
+  ROLETA: "O giro terminou em uma fatia sem prêmio.",
+  CAIXA: "A caixa veio vazia.",
+  RASPADINHA: "Sua cartela não formou três símbolos iguais.",
+};
+
+export function ModalResultado({ jogada, aoFechar, campanha = false, estreia, jogarDeNovo, fichasRestantes, podeIndicar = true, agendaDivulgacao = false }: {
   jogada: JogadaCliente;
   aoFechar: () => void;
   /** Link da campanha (sem login): as acoes levam a entrar/agendar. */
   campanha?: boolean;
+  estreia?: boolean;
   jogarDeNovo?: () => void;
   fichasRestantes?: number;
   podeIndicar?: boolean;
+  agendaDivulgacao?: boolean;
 }) {
   const ps = jogada.premios;
   const usar = premioParaAgendar(ps);
+  const buscaAgenda = new URLSearchParams();
+  if (usar) buscaAgenda.set("premio", usar.id);
+  if (agendaDivulgacao) buscaAgenda.set("roleta", "divulgacao");
   const titulo = ps.length ? "Você ganhou!" : "Não foi dessa vez";
 
   return (
@@ -61,7 +72,7 @@ export function ModalResultado({ jogada, aoFechar, campanha = false, jogarDeNovo
             {ps[0]?.expiraEm && <p className="mt-1 text-center text-[11px] text-zinc-500">Válido até {new Date(ps[0].expiraEm).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.</p>}
 
             <div className="mt-5 grid gap-2">
-              <Link href={`/c/agendar${usar ? `?premio=${encodeURIComponent(usar.id)}` : ""}`} className="jogo-botao-ouro">
+              <Link prefetch={agendaDivulgacao ? false : undefined} href={`/c/agendar${buscaAgenda.size ? `?${buscaAgenda}` : ""}`} className="jogo-botao-ouro">
                 <CalendarPlus size={18} /> {usar ? "Agendar para utilizar" : ps.some(p => p.tipo === "CREDITO") ? "Agendar e usar o crédito" : "Agendar horário"}
               </Link>
               {!campanha && (
@@ -76,9 +87,9 @@ export function ModalResultado({ jogada, aoFechar, campanha = false, jogarDeNovo
             <div className="mx-auto mt-5 grid h-20 w-20 place-items-center rounded-full border border-zinc-300 text-zinc-500">
               <IconePremio icone="nada" tamanho={40} />
             </div>
-            <p className="mt-4 text-center text-sm text-zinc-600">A sorte fica para a próxima. Cada atendimento libera novas jogadas.</p>
-            {podeIndicar && !campanha && (
-              <Link href="/c/saldo" className="jogo-botao-grafite mt-4"><Share2 size={17} /> Indique um amigo e ganhe outra jogada</Link>
+            <p className="mt-4 text-center text-sm text-zinc-600">{SEM_PREMIO[jogada.tipo]}</p>
+            {podeIndicar && !campanha && !estreia && (
+              <Link href="/c/saldo" className="jogo-botao-grafite mt-4"><Share2 size={17} /> Ver minhas indicações</Link>
             )}
           </>
         )}
@@ -87,7 +98,7 @@ export function ModalResultado({ jogada, aoFechar, campanha = false, jogarDeNovo
           {!!jogarDeNovo && !!fichasRestantes && (
             <button type="button" onClick={jogarDeNovo} className="jogo-botao-grafite">Jogar de novo ({fichasRestantes})</button>
           )}
-          <Link href={campanha ? "/c" : "/c/jogos"} className="jogo-botao-texto"><House size={16} /> Voltar para o início</Link>
+          <Link href={campanha ? "/c" : "/c/jogos"} className="jogo-botao-texto"><House size={16} /> {campanha ? "Voltar para o início" : "Voltar para os jogos"}</Link>
         </div>
       </div>
     </div>

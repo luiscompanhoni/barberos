@@ -41,6 +41,9 @@ export const FERRAMENTAS_OPERACAO: Anthropic.Beta.BetaTool[] = [
 ];
 
 export const NOMES_OPERACAO = new Set(FERRAMENTAS_OPERACAO.map(f => f.name));
+export const OPERACOES_EQUIPE_LEGADAS = new Set([
+  "produtos_para_repor", "indicadores_da_barbearia", "minha_receita_e_comissao", "meu_checklist", "registrar_minha_despesa",
+]);
 export const OPERACOES_PRIVADAS = new Set(FERRAMENTAS_OPERACAO.map(f => f.name).filter(nome => !["consultar_produto", "minha_preferencia_de_atendimento"].includes(nome)));
 
 /** Lê um único valor explicitamente escrito, sem aceitar valores inferidos pelo modelo. */

@@ -10,7 +10,6 @@ import { RaspadinhaBlack } from "@/components/jogos/raspadinha/RaspadinhaBlack";
 import { RoletaBlack } from "@/components/jogos/roleta/RoletaBlack";
 import { Marca } from "@/components/Marca";
 import { VisitaConvite } from "@/components/convites/VisitaConvite";
-import { ehJornadaComRoleta } from "@/lib/convites/link";
 import type { Landing } from "@/lib/campanhas/link";
 import { ErroApi } from "@/lib/cliente-api";
 import { premioParaAgendar, type JogadaCliente } from "@/lib/jogos/tipos";
@@ -27,16 +26,17 @@ const enviar = async (token: string, acao: "visita" | "jogar") => {
  * Campanha com jogo: 1 jogada de presente (roleta, caixa ou raspadinha) e o convite para agendar e usar.
  * Abrir de novo mostra o mesmo premio. Campanha comum: vai direto para agendar.
  */
-export function LandingCampanha({ token, dados }: { token: string; dados: Landing }) {
+export function LandingCampanha({ token, dados, jornada }: { token: string; dados: Landing; jornada: boolean }) {
   const j = dados.jogo;
+  const roletaDoConvite = j?.roletaBlack;
   useEffect(() => {
     const visita = enviar(token, "visita").catch(() => null);
     if (!j) visita.finally(() => window.location.replace("/c/agendar"));
   }, [token, j]);
 
   return (
-    <main className="flex flex-1 items-start justify-center px-4 py-8">
-      <section className="crm-public-card entrar-suave w-full max-w-md space-y-5 p-6">
+    <main className={roletaDoConvite ? "mx-auto w-full max-w-md px-4 py-8" : "flex flex-1 items-start justify-center px-4 py-8"}>
+      <section className={roletaDoConvite ? "space-y-5" : "crm-public-card entrar-suave w-full max-w-md space-y-5 p-6"}>
         <div className="flex justify-center"><Marca nome={dados.barbearia} /></div>
         {!j ? (
           <div className="text-center">
@@ -45,17 +45,19 @@ export function LandingCampanha({ token, dados }: { token: string; dados: Landin
             <Link className="btn-primario mt-6 w-full py-3.5" href="/c/agendar"><CalendarPlus size={17} /> Agendar agora</Link>
           </div>
         ) : (
-          <Presente token={token} dados={dados} jogo={j} />
+          <Presente token={token} dados={dados} jogo={j} jornada={jornada} />
         )}
       </section>
     </main>
   );
 }
 
-function Presente({ token, dados, jogo }: { token: string; dados: Landing; jogo: NonNullable<Landing["jogo"]> }) {
+function Presente({ token, dados, jogo, jornada }: { token: string; dados: Landing; jogo: NonNullable<Landing["jogo"]>; jornada: boolean }) {
   const [resultado, setResultado] = useState(jogo.jogada);
   const usar = premioParaAgendar(resultado?.premios ?? []);
-  const jornada = ehJornadaComRoleta(token);
+  const roletaDoConvite = jogo.roletaBlack;
+  const roletaDisponivel = (jogo.ativo || !!jogo.jogada) && !jogo.vencido;
+  const fatias = jogo.jogada?.resultado.tipo === "ROLETA" ? jogo.jogada.resultado.fatias : jogo.fatias;
   const agenda = usar ? `/c/agendar?premio=${encodeURIComponent(usar.id)}` : "/c/agendar";
   const jogar = useMemo(() => async () => {
     const jogada = (await enviar(token, "jogar")).jogada as JogadaCliente;
@@ -70,17 +72,26 @@ function Presente({ token, dados, jogo }: { token: string; dados: Landing; jogo:
   return (
     <div className="space-y-4">
       {jornada && <VisitaConvite etapa="clique" token={token} />}
-      <div className="text-center">
-        <h1 className="text-2xl font-black">{dados.nome ? `${dados.nome}, ` : ""}você ganhou um presente! <Sparkles className="inline text-ouro" size={20} /></h1>
-        <p className="mt-1 text-sm text-zinc-600">Da {dados.barbearia}: 1 jogada na {jogo.nome}.{jogo.jogada ? " Veja de novo o que saiu." : ""}</p>
-      </div>
+      {roletaDoConvite ? (
+        <header className="space-y-2 text-center">
+          {roletaDisponivel
+            ? <p>{dados.nome ? `${dados.nome}, ` : ""}{jogo.jogada ? "reveja o resultado do teu giro." : "teu giro de presente tá pronto. Use o prêmio no teu próximo atendimento na Black."}</p>
+            : <h1 className="titulo-marca text-3xl">{jogo.nome}</h1>}
+        </header>
+      ) : (
+        <div className="text-center">
+          <h1 className="text-2xl font-black">{dados.nome ? `${dados.nome}, ` : ""}você ganhou um presente! <Sparkles className="inline text-ouro" size={20} /></h1>
+          <p className="mt-1 text-sm text-zinc-600">Da {dados.barbearia}: 1 jogada na {jogo.nome}.{jogo.jogada ? " Veja de novo o que saiu." : ""}</p>
+        </div>
+      )}
 
       {!jogo.ativo && !jogo.jogada ? (
         <p className="cartao text-center text-sm">O jogo está pausado agora. Que tal já garantir seu horário?</p>
       ) : jogo.vencido ? (
         <p className="cartao text-center text-sm">Esse presente venceu. Mas a agenda está aberta para você!</p>
       ) : jogo.tipo === "ROLETA" ? (
-        <RoletaBlack jogo={{ ...base, fatias: jogo.fatias, proximaGratisEm: null, multiplicador: jogo.multiplicador }} jogar={jogar} campanha aoTerminar={() => setTerminou(true)} />
+        <RoletaBlack jogo={{ ...base, fatias: jogo.fatias, proximaGratisEm: null, multiplicador: jogo.multiplicador }}
+          jogar={jogar} campanha largurasIguais={roletaDoConvite} aoTerminar={() => setTerminou(true)} />
       ) : jogo.tipo === "RASPADINHA" ? (
         <RaspadinhaBlack jogo={base} jogar={jogar} campanha aoTerminar={() => setTerminou(true)} />
       ) : (
@@ -95,6 +106,9 @@ function Presente({ token, dados, jogo }: { token: string; dados: Landing; jogo:
         <AberturaCaixa jogo={{ id: jogo.id, nome: jogo.nome, raridade: jogo.raridade, premiosPorJogada: jogo.premiosPorJogada, fichas: 1 }}
           pendente={jogo.jogada} jogar={jogar} campanha aoFechar={() => setAbrindo(false)} aoTerminar={() => setTerminou(true)} />
       )}
+      {roletaDoConvite && roletaDisponivel && <p className="text-center text-sm">As chances variam por prêmio.
+        {fatias.some(f => "rarissimo" in f && f.rarissimo) && " A assinatura do Plano de Corte é raríssima."}
+      </p>}
 
       {(terminou || !jogo.ativo || jogo.vencido) && (
         <Link className="btn-primario w-full py-3.5" href={destino}>

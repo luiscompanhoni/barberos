@@ -35,6 +35,13 @@ describe("financeiro unificado preserva a separação de acesso", () => {
     expect(tela.props.children.props.verLucro).toBe(true);
     expect(tela.props.children.props.abaInicial).toBe("resultado");
   });
+  it("mostra a aba de mensagens e APIs à gestão com acesso financeiro", async () => {
+    const gestao = await page({ aba: "custos-digitais" });
+    expect(gestao.props.children.props.abaInicial).toBe("custos-digitais");
+    m.sessao.mockResolvedValue({ papel: "RECEPCAO" });
+    const recepcao = await page({ aba: "custos-digitais" });
+    expect(recepcao.props.children.props.abaInicial).not.toBe("custos-digitais");
+  });
   it("uma sessão rejeitada não consulta dados financeiros", async () => {
     m.sessao.mockRejectedValue(new Error("Sem acesso"));
     await expect(page()).rejects.toThrow("Sem acesso");

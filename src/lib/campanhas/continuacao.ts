@@ -54,7 +54,7 @@ export async function continuarCampanha(conversa: Conversa, texto: string, ainda
   });
   if (!reservado || !await aindaComBot()) return false;
   const { mensagem } = reservado;
-  if (!mensagem) return "equipe";
+  if (!mensagem) return resposta ? "equipe" : false;
   return comPreferenciaCampanha(envio.campanhaId, conversa.telefone, async tx => {
     if (!await aindaComBot()) return false;
     const atual = await carregarEnvio(tx, envio.id, conversa, entradaEm, ultimaSaida.id);

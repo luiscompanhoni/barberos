@@ -5,7 +5,7 @@ type LinkReservado = { status?: string; valorCentavos: number; expiraEm: Date; g
 type ComandaReservada = { itens: ItemRegra[]; pagamentos: PagamentoRegra[]; descontoCentavos: number; linksPagamento: LinkReservado[] };
 
 /** Dinheiro pode gerar troco; cartão/Pix e ordens ainda em voo não podem exceder o novo total. */
-export function valoresProtegidos(c: ComandaReservada, agora = Date.now()) {
+export function valoresProtegidos(c: Pick<ComandaReservada, "pagamentos" | "linksPagamento">, agora = Date.now()) {
   const recebidoNaoDinheiro = c.pagamentos.filter(p => foiRecebido(p) && p.forma !== "DINHEIRO")
     .reduce((s, p) => s + Math.max(0, p.valorCentavos - (p.estornadoCentavos ?? 0)), 0);
   const posPendente = c.pagamentos.filter(p => p.status === "AGUARDANDO").reduce((s, p) => s + p.valorCentavos, 0);

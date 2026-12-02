@@ -21,11 +21,16 @@ export type AgendamentoApi = {
   assinante: boolean;
   /** Pagou online antes do atendimento. */
   pagoAntes?: boolean;
+  caixaRegistrado?: boolean;
   /** Premios de jogo que o cliente vai usar neste horario. */
   premios?: { rotulo: string; codigo: string }[];
   /** Servicos adicionais lancados na comanda (ex.: sobrancelha). */
   adicionais?: string[];
 };
+
+export type AjusteAgendaSalvo = Pick<AgendamentoApi, "id" | "status"> & Partial<Pick<AgendamentoApi,
+  "inicio" | "fim" | "cliente" | "cadeiraId" | "cadeira" | "precoCentavos" | "totalServicosCentavos" | "assinante" | "coberturaPlano"
+>>;
 
 export type IntervaloIso = { inicio: string; fim: string };
 

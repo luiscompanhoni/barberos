@@ -101,14 +101,17 @@ async function main() {
     const mover = await contrato();
     const ag = await db.agendamento.create({ data: { clienteId: mover.c.id, barbeiroId: barbeiro.id, servicoId: corte.id,
       inicio: instante(ontem, 600), fim: instante(ontem, 630), precoCentavos: 0, assinaturaId: mover.a.id, origem: "SITE" } });
-    const [trocou, naoMoveu] = await disputar(`cliente:${mover.c.id}`, () => aplicarAlteracaoPlano(mover.a.id, dono.id),
+    const [trocou, moveu] = await disputar(`cliente:${mover.c.id}`, () => aplicarAlteracaoPlano(mover.a.id, dono.id),
       () => alterarAgendamento(ag.id, { inicio: instante(amanha, 840) }, ator));
-    assert(trocou.ok); assert(!naoMoveu.ok && naoMoveu.error.codigo === "cobertura_alterada");
-    assert.equal(+(await db.agendamento.findUniqueOrThrow({ where: { id: ag.id } })).inicio, +ag.inicio);
+    assert(trocou.ok); assert(moveu.ok);
+    const movido = await db.agendamento.findUniqueOrThrow({ where: { id: ag.id } });
+    assert.equal(+movido.inicio, +instante(amanha, 840));
+    assert.equal(movido.precoCentavos, 0);
+    assert.equal(movido.assinaturaId, mover.a.id);
 
     const cancelado = await db.agendamento.create({ data: { clienteId: mover.c.id, barbeiroId: barbeiro.id, servicoId: corte.id, status: "CANCELADO",
       inicio: instante(amanha, 900), fim: instante(amanha, 930), precoCentavos: 0, assinaturaId: mover.a.id, origem: "SITE" } });
-    await assert.rejects(alterarStatus(cancelado.id, "MARCADO", ator), /cobertura do plano mudou/);
+    await assert.rejects(alterarStatus(cancelado.id, "MARCADO", ator), /cobertura do plano para esse horário mudou/);
     assert.equal((await db.agendamento.findUniqueOrThrow({ where: { id: cancelado.id } })).status, "CANCELADO");
 
     // Mesmo sem troca de plano, reativar não pode usar novamente uma quota já ocupada.

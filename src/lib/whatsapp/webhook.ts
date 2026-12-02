@@ -94,6 +94,8 @@ export function telefoneCanonico(waId: string): string {
 type ConteudoEvolution = ConteudoMidiaEvolution & {
   conversation?: string;
   extendedTextMessage?: { text?: string };
+  documentMessage?: { caption?: string };
+  videoMessage?: { caption?: string };
   buttonsResponseMessage?: { selectedDisplayText?: string };
   listResponseMessage?: { title?: string };
   templateButtonReplyMessage?: { selectedDisplayText?: string };
@@ -137,6 +139,33 @@ export function lerMensagensEvolution(payload: unknown): MensagemRecebida[] {
     });
   }
   return out;
+}
+
+export type SaidaEvolution = { wamid: string; waId: string; texto: string; quando: Date };
+
+/** Ecos do dispositivo conectado. A Evolution publica os envios da API em send.message. */
+export function lerSaidasEvolution(payload: unknown): SaidaEvolution[] {
+  const p = payload as { event?: string; data?: DadoEvolution | DadoEvolution[] };
+  if (typeof p?.event !== "string" || p.event.toLowerCase().replace("_", ".") !== "messages.upsert") return [];
+  const saidas: SaidaEvolution[] = [];
+  for (const d of Array.isArray(p.data) ? p.data : p.data ? [p.data] : []) {
+    const chave = d?.key;
+    if (chave?.fromMe !== true || typeof chave.id !== "string" || !/^[\w.:-]{1,256}$/.test(chave.id)) continue;
+    // No eco, senderPn pode ser o número da empresa. Só o destinatário identifica o cliente.
+    if (typeof chave.remoteJid !== "string") continue;
+    const jid = chave.remoteJid.endsWith("@lid") ? chave.remoteJidAlt : chave.remoteJid;
+    const waId = typeof jid === "string" ? jid.match(/^([1-9]\d{7,14})(?::\d+)?@s\.whatsapp\.net$/)?.[1] : undefined;
+    const instante = Number(d.messageTimestamp) * 1000;
+    if (!waId || !Number.isSafeInteger(instante) || instante <= 0 || instante > Date.now() + 300_000 || !d.message) continue;
+    const m = (d.message.ephemeralMessage?.message ?? d.message) as ConteudoEvolution;
+    const arquivo = midiaEvolution(m, chave.id);
+    const texto = (m.conversation ?? m.extendedTextMessage?.text ?? m.documentMessage?.caption ?? m.videoMessage?.caption ??
+      arquivo?.legenda)?.trim() ||
+      (arquivo ? `[Mídia da recepção: ${arquivo.midia.tipo === "audio" ? "áudio" : arquivo.midia.tipo}]`
+        : m.documentMessage ? "[Documento da recepção]" : m.videoMessage ? "[Vídeo da recepção]" : null);
+    if (texto) saidas.push({ wamid: chave.id, waId, texto, quando: new Date(instante) });
+  }
+  return saidas;
 }
 
 /** Confirmacao do WhatsApp sobre uma mensagem que a barbearia mandou. */

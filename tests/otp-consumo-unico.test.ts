@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({ consulta: vi.fn(), consumir: vi.fn(), usuario: vi.fn(), atualizar: vi.fn(), salvarUsuario: vi.fn(), apagarIdentidades: vi.fn(), audit: vi.fn(), cliente: vi.fn(), criarUsuario: vi.fn(), vincularCliente: vi.fn() }));
+vi.mock("@/lib/whatsapp/equipe/acessos", () => ({ sincronizarAcessoEquipe: vi.fn() }));
 vi.mock("@/lib/db", () => ({ db: { codigoLogin: { findFirst: m.consulta, updateMany: m.consumir, update: m.atualizar },
   $transaction: (fn: (tx: unknown) => unknown) => fn({ $executeRaw: vi.fn(), codigoLogin: { findFirst: m.consulta, updateMany: m.consumir, update: m.atualizar }, usuario: { findUnique: m.usuario, findUniqueOrThrow: m.usuario, update: m.salvarUsuario, create: m.criarUsuario }, cliente: { findUnique: m.cliente, upsert: m.vincularCliente }, identidadeSocial: { deleteMany: m.apagarIdentidades } }),
 } }));

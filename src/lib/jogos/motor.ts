@@ -5,19 +5,26 @@
  * 3. gasta uma ficha, sorteia no servidor (crypto) respeitando estoque e limite do mes;
  * 4. grava jogada + premios (credito vai para o saldo) ANTES de responder. A tela so anima o resultado.
  */
-import { randomBytes, randomInt } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { Jogada, Jogo, JogoPremio, PremioGanho, Prisma } from "@prisma/client";
 import { auditar, origemDaRequisicao } from "@/lib/auditoria";
 import { situacaoDoCliente } from "@/lib/assinaturas/servico";
 import { envioComLinkLiberado, inicioDaValidadeDoLink } from "@/lib/campanhas/link-acesso";
-import { CAMPANHA_TESTE_FRIO, permiteRoletaTeste, PREFIXO_TESTE_FRIO } from "@/lib/convites/link";
+import { ehJornadaComRoleta, permiteRoletaTeste, PREFIXO_TESTE_FRIO } from "@/lib/convites/link";
 import { db } from "@/lib/db";
 import { ErroNegocio, naoEncontrado } from "@/lib/erros";
 import { comoGanhar, contarFichas, fichasLivres, sincronizarFichas } from "./fichas";
+import { carregarEstreia, fichaDaEstreia, participaDaEstreia, JOGOS_ESTREIA } from "./estreia";
+import { fatiasDoJogo, sortearResultado } from "./resultado-sorteio";
+import { reais } from "@/lib/cliente-api";
 import { TODOS_PADRAO } from "./padroes";
-import { codigoDoPremio, comBonus, elegiveis, montarGrade, multiplicador, sortear, type Simbolo } from "./regras";
+import { codigoDoPremio, comBonus, elegiveis, multiplicador } from "./regras";
+import { fichaDoEnvio } from "./fichas-campanha";
+import { FICHA_INDIVIDUAL_DIVULGACAO, prepararJogadaDivulgacao, registrarJogadaDivulgacao, type JogarDivulgacao } from "./divulgacao-config";
+import { confirmarSorteioDivulgacao } from "./assinatura-divulgacao";
+import { campanhaDaRoletaDosFrios, mesmoJogoDaDivulgacao, revalidarEnvioDaRoleta, type RoletaDoConvite } from "./roleta-convite";
 import { registrarGiroRoleta } from "./jornada-roleta";
-import type { CentralJogos, FatiaRoleta, JogadaCliente, JogoCliente, PremioCliente, ResultadoJogada } from "./tipos";
+import type { CentralJogos, JogadaCliente, JogoCliente, PremioCliente, ResultadoJogada } from "./tipos";
 
 type Tx = Prisma.TransactionClient;
 const DIA = 86_400_000;
@@ -59,89 +66,103 @@ export async function premiosExibiveis(premios: JogoPremio[], tx: Tx = db) {
   return elegiveis(premios, new Map(saiu.map(p => [p.premioId!, p._count])));
 }
 
-const fatia = (p: JogoPremio): FatiaRoleta => ({ id: p.id, rotulo: p.rotulo, cor: p.cor, icone: p.icone, tipo: p.tipo, raridade: p.raridade });
-
-// ---------------- jogada
-
 export type OpcoesJogada = {
   /** Ficha especifica (presente da campanha). Sem ela, usa a ficha mais antiga do cliente. */
   fichaId?: string;
+  /** Tipo da tentativa exibida na tela que originou a requisição. */
+  estreia?: boolean;
   ip?: string | null;
   dispositivo?: string | null;
 };
 
 const CHAVE = /^[\w:-]{8,120}$/;
+const semPremios = (nome: string) => new ErroNegocio(`${nome} está sem prêmios no momento. Volte mais tarde!`, 409, "sem_premios");
 
-/** Joga. Repetir a mesma `chave` devolve a jogada ja feita (nunca joga duas vezes). */
 export async function jogar(clienteId: string, jogoId: string, chave: string, o: OpcoesJogada = {}): Promise<JogadaCliente> {
+  if (chave.startsWith("divulgacao-roleta:")) throw new ErroNegocio("Jogada inválida.", 400, "chave");
   return executarJogada(clienteId, jogoId, chave, o);
 }
 
-async function executarJogada(clienteId: string, jogoId: string, chave: string, o: OpcoesJogada, testeFrio?: { token: string; envioId: string }): Promise<JogadaCliente> {
-  if (!CHAVE.test(chave)) throw new ErroNegocio("Jogada inválida. Atualize a página.", 400, "chave");
-  const ja = !testeFrio && await db.jogada.findUnique({ where: { chave }, include: { premios: { include: { agendamento: true } } } });
-  if (ja) return repetida(ja, clienteId);
+export function jogarPelaDivulgacao(clienteId: string, giro: JogarDivulgacao) {
+  const chave = "bonus" in giro ? `${giro.bonus === "individual" ? "individual" : "extra"}:${clienteId}` : giro.id;
+  return executarJogada(clienteId, giro.jogoId, `divulgacao-roleta:${chave}`, { estreia: false }, undefined, giro);
+}
 
-  const jogo = await db.jogo.findUnique({ where: { id: jogoId } });
-  if (!jogo) throw naoEncontrado("Jogo");
-  if (!noAr(jogo) && !(testeFrio && jogo.tipo === "ROLETA")) throw new ErroNegocio(`${jogo.nome} está fora do ar no momento.`, 409, "desligado");
+async function executarJogada(clienteId: string, jogoId: string, chave: string, o: OpcoesJogada, convite?: RoletaDoConvite, divulgacao?: JogarDivulgacao): Promise<JogadaCliente> {
+  if (!CHAVE.test(chave)) throw new ErroNegocio("Jogada inválida. Atualize a página.", 400, "chave");
+  const testeFrio = convite?.testeFrio ?? false;
+  const ja = !convite && !divulgacao && await db.jogada.findUnique({ where: { chave }, include: { premios: { include: { agendamento: true } } } });
+  if (ja) return repetida(ja, clienteId, jogoId, o.estreia);
+
   const sit = await situacaoDoCliente(clienteId);
-  if (jogo.soAssinante && !sit?.valida) throw new ErroNegocio(`${jogo.nome} é exclusiva para assinantes em dia.`, 403, "so_assinante");
-  const mult = multiplicador(!!sit?.valida, jogo.bonusAssinantePct);
   const origem = o.ip !== undefined ? { ip: o.ip ?? null, dispositivo: o.dispositivo ?? null } : await origemDaRequisicao();
 
   const jogada = await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`jogos:${clienteId}`}))`;
     let validadeTeste: Date | undefined;
-    if (testeFrio) {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`campanha:${CAMPANHA_TESTE_FRIO}`}))`;
-      const envio = await tx.campanhaEnvio.findUnique({
-        where: { id: testeFrio.envioId, token: testeFrio.token, clienteId, campanha: { jogoId }, ...envioComLinkLiberado },
-        include: { campanha: { include: { jogo: true } } },
-      });
-      if (!envio?.campanha.jogo || !permiteRoletaTeste(testeFrio.token, envio.campanha, envio.lote)) throw naoEncontrado("Link");
-      validadeTeste = validadeDoPresente(envio, envio.campanha.jogo.validadeDias);
+    if (convite) {
+      const { envio, validadeDias } = await revalidarEnvioDaRoleta(tx, convite, clienteId, jogoId);
+      if (testeFrio) validadeTeste = validadeDoPresente(envio, validadeDias);
     }
     // Outra requisicao com a mesma chave pode ter terminado enquanto esta esperava a trava.
     const dentro = await tx.jogada.findUnique({ where: { chave } });
     if (dentro) return dentro.id;
-
-    const fichaId = testeFrio && validadeTeste ? await fichaDoEnvio(tx, jogoId, clienteId, testeFrio.envioId, validadeTeste) : o.fichaId;
-    if (!fichaId) await sincronizarFichas(tx, clienteId, jogo);
-    const ficha = fichaId
-      ? await tx.fichaJogo.findFirst({ where: { id: fichaId, ...fichasLivres(clienteId, jogoId) } })
-      : await tx.fichaJogo.findFirst({ where: fichasLivres(clienteId, jogoId), orderBy: [{ expiraEm: { sort: "asc", nulls: "last" } }, { criadoEm: "asc" }] });
-    if (!ficha) throw new ErroNegocio("Você não tem jogadas agora. Cada atendimento concluído libera mais! 💈", 409, "sem_jogadas");
-    if (jogo.limitePorPessoaMes !== null) {
-      const noMes = await tx.jogada.count({ where: { clienteId, jogoId, criadoEm: { gte: inicioDoMes() } } });
-      if (noMes >= jogo.limitePorPessoaMes) throw new ErroNegocio(`Você já jogou ${jogo.nome} o máximo deste mês. Volte no mês que vem!`, 409, "limite_mes");
+    // Uma conta tem uma única estreia por jogo. Abas antigas sem o marcador também retomam essa jogada.
+    if (!testeFrio && !divulgacao && !o.fichaId && o.estreia !== false && participaDaEstreia(jogoId)) {
+      const anterior = await tx.jogada.findFirst({ where: { clienteId, jogoId, origem: "ESTREIA" }, select: { id: true } });
+      if (anterior) return anterior.id;
     }
 
-    // Estoque e limite do mes valem para todos os clientes: um sorteio por vez em cada jogo.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`jogos:sorteio:${jogoId}`}))`;
+    const jogo = await tx.jogo.findUnique({ where: { id: jogoId } });
+    if (!jogo) throw naoEncontrado("Jogo");
+    const nomePublico = jogo.tipo === "ROLETA" && (convite || divulgacao) ? "Roleta Black" : jogo.nome;
+    if (!divulgacao && !noAr(jogo) && !(testeFrio && jogo.tipo === "ROLETA"))
+      throw new ErroNegocio(`${nomePublico} está fora do ar no momento.`, 409, "desligado");
+    const mult = multiplicador(!!sit?.valida, jogo.bonusAssinantePct);
+    let fichaId = o.fichaId;
+    if (divulgacao) {
+      const ficha = await prepararJogadaDivulgacao(tx, clienteId, chave, divulgacao, new Date(Date.now() + jogo.validadeDias * DIA));
+      if (ficha.anterior) return ficha.anterior;
+      fichaId = ficha.fichaId;
+    } else if (convite && validadeTeste) {
+      fichaId = await fichaDoEnvio(tx, jogoId, clienteId, convite.envioId, validadeTeste);
+    }
+    const cadastro = fichaId ? null : await carregarEstreia(tx, clienteId);
+    const estreia = cadastro && !cadastro.concluidaEm ? cadastro : null;
+    if (o.estreia !== undefined && o.estreia !== Boolean(estreia)) {
+      throw new ErroNegocio("Essa tentativa não está disponível. Atualize a área de jogos.", 409, "sem_jogadas");
+    }
+    if (!estreia && jogo.soAssinante && !sit?.valida) throw new ErroNegocio(`${nomePublico} é exclusiva para assinantes em dia.`, 403, "so_assinante");
+    let ficha;
+    if (estreia) {
+      ficha = await fichaDaEstreia(tx, estreia, jogo.id);
+    } else if (fichaId) {
+      ficha = await tx.fichaJogo.findFirst({ where: { id: fichaId, ...fichasLivres(clienteId, jogoId) } });
+    } else {
+      await sincronizarFichas(tx, clienteId, jogo, new Date(), cadastro);
+      ficha = await tx.fichaJogo.findFirst({ where: fichasLivres(clienteId, jogoId), orderBy: [{ expiraEm: { sort: "asc", nulls: "last" } }, { criadoEm: "asc" }] });
+    }
+    if (!ficha) throw new ErroNegocio("Você não tem jogadas agora. Cada atendimento concluído libera mais! 💈", 409, "sem_jogadas");
+    if (!estreia && !(divulgacao && "bonus" in divulgacao) && jogo.limitePorPessoaMes !== null) {
+      const noMes = await tx.jogada.count({ where: { clienteId, jogoId, origem: { not: "ESTREIA" }, criadoEm: { gte: inicioDoMes() } } });
+      if (noMes >= jogo.limitePorPessoaMes) throw new ErroNegocio(`Você já jogou ${nomePublico} o máximo deste mês. Volte no mês que vem!`, 409, "limite_mes");
+    }
+
     const premios = await premiosDoJogo(tx, jogoId);
     const saiu = await tx.premioGanho.groupBy({ by: ["premioId"], where: { jogoId, criadoEm: { gte: inicioDoMes() }, premioId: { in: premios.map((p) => p.id) } }, _count: true });
     const noMes = new Map(saiu.map((s) => [s.premioId!, s._count]));
-    const exibiveis = elegiveis(premios, noMes);
-    const estoque = new Map(premios.map((p) => [p.id, p.estoque]));
-    const vezes = jogo.tipo === "CAIXA" ? Math.max(1, jogo.premiosPorJogada) : 1;
-    const sorteados: JogoPremio[] = [];
-    for (let i = 0; i < vezes; i++) {
-      const pool = elegiveis(premios.map((p) => ({ ...p, estoque: estoque.get(p.id) ?? null })), noMes);
-      const total = pool.reduce((t, p) => t + p.chanceBps, 0);
-      if (!pool.length || total <= 0) {
-        if (sorteados.length) break; // caixa: o que ja saiu fica
-        throw new ErroNegocio(`${jogo.nome} está sem prêmios no momento. Volte mais tarde!`, 409, "sem_premios");
-      }
-      const p = sortear(pool, randomInt(total));
-      sorteados.push(p);
-      noMes.set(p.id, (noMes.get(p.id) ?? 0) + 1);
-      const e = estoque.get(p.id);
-      if (e !== null && e !== undefined) estoque.set(p.id, e - 1);
+    const regra = estreia ? (estreia.jogoPremiadoId === jogoId ? "ganha" : "perde") : null;
+    const usaPremiosDaDivulgacao = divulgacao || (convite && await mesmoJogoDaDivulgacao(tx, convite.campanhaId, jogoId));
+    const sorteio = usaPremiosDaDivulgacao ? await confirmarSorteioDivulgacao(tx, jogo, premios, noMes, mult, divulgacao && !("bonus" in divulgacao) ? divulgacao.premioId : undefined)
+      : sortearResultado(jogo, premios, noMes, regra, mult);
+    // A primeira ação pode ser um clique direto: conserve a inscrição e a ficha se faltar estoque.
+    if (!sorteio) {
+      if (estreia) return { semPremiosEm: nomePublico };
+      throw semPremios(nomePublico);
     }
-
-    const ganhos = sorteados.filter((p) => p.tipo !== "NADA");
-    const resultado = montarResultado(jogo, exibiveis, sorteados[0]);
+    const { sorteados, estoque, resultado } = sorteio;
+    const ganhos = sorteados.filter(p => p.tipo !== "NADA");
     const nova = await tx.jogada.create({
       data: {
         chave, jogoId, tipo: jogo.tipo, clienteId, origem: ficha.origem, multiplicador: mult, vitoria: ganhos.length > 0,
@@ -149,8 +170,12 @@ async function executarJogada(clienteId: string, jogoId: string, chave: string, 
       },
     });
     await tx.fichaJogo.update({ where: { id: ficha.id }, data: { jogadaId: nova.id } });
-    for (const p of ganhos) await entregar(tx, jogo, nova, p, mult);
-    await registrarGiroRoleta(tx, nova);
+    for (const p of ganhos) await entregar(tx, jogo, nova, p, mult, Boolean(divulgacao));
+    if (divulgacao) await registrarJogadaDivulgacao(tx, clienteId, nova.id, divulgacao);
+    if (estreia && estreia.usados.size + 1 === JOGOS_ESTREIA.length) {
+      await tx.estreiaJogos.update({ where: { clienteId }, data: { concluidaEm: nova.criadoEm } });
+    }
+    if (ficha.referencia !== FICHA_INDIVIDUAL_DIVULGACAO.referencia) await registrarGiroRoleta(tx, nova);
     for (const p of new Set(ganhos)) {
       const e = estoque.get(p.id);
       if (e !== null && e !== undefined) await tx.jogoPremio.update({ where: { id: p.id }, data: { estoque: Math.max(0, e) } });
@@ -161,40 +186,25 @@ async function executarJogada(clienteId: string, jogoId: string, chave: string, 
     return nova.id;
   });
 
+  if (typeof jogada !== "string") throw semPremios(jogada.semPremiosEm);
   const r = await db.jogada.findUniqueOrThrow({ where: { id: jogada }, include: { premios: { include: { agendamento: true } } } });
-  return paraCliente(r);
+  return repetida(r, clienteId, jogoId, o.estreia);
 }
 
-function repetida(j: Jogada & { premios: (PremioGanho & { agendamento: { id: string; inicio: Date } | null })[] }, clienteId: string) {
-  if (j.clienteId !== clienteId) throw new ErroNegocio("Jogada inválida. Atualize a página.", 409, "chave");
+function repetida(j: Jogada & { premios: (PremioGanho & { agendamento: { id: string; inicio: Date } | null })[] }, clienteId: string, jogoId: string, estreia?: boolean) {
+  if (j.clienteId !== clienteId || j.jogoId !== jogoId || (estreia !== undefined && estreia !== (j.origem === "ESTREIA"))) {
+    throw new ErroNegocio("Jogada inválida. Atualize a página.", 409, "chave");
+  }
   return paraCliente(j);
 }
 
-/** O que a tela vai animar. Roleta: a fatia do premio (na roda de agora). Raspadinha: a cartela inteira. */
-function montarResultado(jogo: Jogo, premios: JogoPremio[], primeiro: JogoPremio): ResultadoJogada {
-  if (jogo.tipo === "ROLETA") {
-    const fatias = premios.map(fatia);
-    const indice = fatias.findIndex((f) => f.id === primeiro.id);
-    if (indice < 0) throw new Error("Prêmio sorteado fora da roda.");
-    return { tipo: "ROLETA", fatias, indice };
-  }
-  if (jogo.tipo === "RASPADINHA") {
-    const simbolo = (p: JogoPremio): Simbolo => ({ simbolo: p.id, rotulo: p.rotulo, icone: p.icone });
-    const reais = premios.filter((p) => p.tipo !== "NADA");
-    const { grade, vencedoras } = montarGrade(primeiro.tipo === "NADA" ? null : simbolo(primeiro), reais.map(simbolo), (max) => randomInt(max));
-    return { tipo: "RASPADINHA", grade, vencedoras };
-  }
-  return { tipo: "CAIXA", quantidade: Math.max(1, jogo.premiosPorJogada) };
-}
-
-/** Grava o premio ganho (credito ja entra no saldo; o resto fica disponivel com codigo para usar na barbearia). */
-async function entregar(tx: Tx, jogo: Jogo, jogada: Jogada, p: JogoPremio, mult: number) {
+async function entregar(tx: Tx, jogo: Jogo, jogada: Jogada, p: JogoPremio, mult: number, soAtendimento: boolean) {
   const expiraEm = new Date(Date.now() + jogo.validadeDias * DIA);
   const valor = p.tipo === "CREDITO" ? comBonus(p.valorCentavos, mult) : p.valorCentavos;
   const beneficio = p.tipo === "CREDITO"
     ? await tx.beneficio.create({
         data: {
-          clienteId: jogada.clienteId, valorCentavos: valor, expiraEm, motivo: jogo.tipo === "ROLETA" ? "ROLETA" : "JOGO",
+          clienteId: jogada.clienteId, valorCentavos: valor, expiraEm, soAtendimento, motivo: jogo.tipo === "ROLETA" ? "ROLETA" : "JOGO",
           descricao: `${jogo.nome}: ${p.rotulo}${mult > 100 ? ` (bônus x${(mult / 100).toFixed(1)})` : ""}`,
         },
       })
@@ -220,7 +230,6 @@ async function codigoLivre(tx: Tx) {
 }
 
 // ---------------- leitura para o cliente
-
 type PremioComAgenda = PremioGanho & { agendamento: { id: string; inicio: Date } | null };
 
 export function premioParaCliente(p: PremioComAgenda): PremioCliente {
@@ -233,9 +242,18 @@ export function premioParaCliente(p: PremioComAgenda): PremioCliente {
 }
 
 export function paraCliente(j: Jogada & { premios: PremioComAgenda[] }): JogadaCliente {
+  const resultado = { ...j.resultado as unknown as ResultadoJogada };
+  // Rodadas antigas guardavam o valor efetivamente pago no prêmio, separado da fatia.
+  if (resultado.tipo === "ROLETA" && Array.isArray(resultado.fatias)) {
+    resultado.fatias = resultado.fatias.map((f, i) => {
+      if (f.tipo !== "CREDITO") return f;
+      const valor = f.valorCentavos ?? (i === resultado.indice ? j.premios.find(p => p.tipo === "CREDITO")?.valorCentavos : undefined);
+      return valor === undefined ? f : { ...f, valorCentavos: valor, rotulo: reais(valor) };
+    });
+  }
   return {
     id: j.id, jogoId: j.jogoId, tipo: j.tipo, vitoria: j.vitoria, multiplicador: j.multiplicador,
-    resultado: j.resultado as unknown as ResultadoJogada,
+    resultado,
     premios: [...j.premios].sort((a, b) => +a.criadoEm - +b.criadoEm || a.id.localeCompare(b.id)).map(premioParaCliente),
     revelada: !!j.reveladaEm, criadoEm: j.criadoEm.toISOString(),
   };
@@ -260,7 +278,7 @@ async function pendentes(clienteId: string) {
 /** Central de jogos do cliente: jogos no ar, jogadas de cada um, vitrine de premios e jogada pendente. */
 export async function centralDoCliente(clienteId: string): Promise<CentralJogos> {
   const jogos = (await listarJogos()).filter((j) => noAr(j));
-  const [fichas, sit, pend, premios, ativos] = await Promise.all([
+  const [{ fichas, estreia }, sit, pend, premios, ativos] = await Promise.all([
     contarFichas(clienteId, jogos),
     situacaoDoCliente(clienteId),
     pendentes(clienteId),
@@ -272,15 +290,16 @@ export async function centralDoCliente(clienteId: string): Promise<CentralJogos>
   const multiplicadores = new Set(jogos.map(j => multiplicador(assinante, j.bonusAssinantePct)));
   return {
     jogos: jogos.map((j): JogoCliente => {
+      const participante = estreia && participaDaEstreia(j.id);
       const doJogo = exibiveis.filter((p) => p.jogoId === j.id);
       return {
-        id: j.id, tipo: j.tipo, nome: j.nome, descricao: j.descricao, raridade: j.raridade, premiosPorJogada: j.premiosPorJogada,
-        ativo: true, soAssinante: j.soAssinante, multiplicador: multiplicador(assinante, j.bonusAssinantePct),
-        fichas: j.soAssinante && !assinante ? 0 : fichas.get(j.id)?.fichas ?? 0,
+        id: j.id, tipo: j.tipo, nome: j.nome, descricao: j.descricao, raridade: participante && j.tipo === "CAIXA" ? "RARO" : j.raridade, premiosPorJogada: participante ? 1 : j.premiosPorJogada, estreia: participante,
+        ativo: true, soAssinante: !participante && j.soAssinante, multiplicador: multiplicador(assinante, j.bonusAssinantePct),
+        fichas: !participante && j.soAssinante && !assinante ? 0 : fichas.get(j.id)?.fichas ?? 0,
         proximaGratisEm: fichas.get(j.id)?.proximaGratisEm?.toISOString() ?? null,
-        comoGanhar: comoGanhar(j),
+        comoGanhar: participante ? [] : comoGanhar(j),
         vitrine: doJogo.filter((p) => p.tipo !== "NADA").map((p) => ({ id: p.id, rotulo: p.rotulo, tipo: p.tipo, raridade: p.raridade, icone: p.icone, cor: p.cor, chanceBps: p.chanceBps })),
-        fatias: j.tipo === "ROLETA" ? doJogo.map(fatia) : [],
+        fatias: j.tipo === "ROLETA" ? fatiasDoJogo(doJogo, participante, multiplicador(assinante, j.bonusAssinantePct)) : [],
         pendente: pend.get(j.id) ?? null,
       };
     }),
@@ -298,19 +317,11 @@ export async function jogoDoCliente(clienteId: string, jogoId: string) {
   return { ...j, assinante: c.assinante };
 }
 
-// ---------------- campanha (link sem login)
 
 function validadeDoPresente(envio: Parameters<typeof inicioDaValidadeDoLink>[0], dias: number) {
   const expiraEm = new Date(+inicioDaValidadeDoLink(envio) + dias * DIA);
   if (expiraEm < new Date()) throw new ErroNegocio("Esse presente venceu.", 410, "vencido");
   return expiraEm;
-}
-
-async function fichaDoEnvio(tx: Tx, jogoId: string, clienteId: string, envioId: string, expiraEm: Date) {
-  const chave = { jogoId, clienteId, origem: "CAMPANHA" as const, referencia: `envio:${envioId}` };
-  await tx.fichaJogo.createMany({ data: [{ ...chave, expiraEm }], skipDuplicates: true });
-  const ficha = await tx.fichaJogo.findUniqueOrThrow({ where: { jogoId_clienteId_origem_referencia: chave }, select: { id: true } });
-  return ficha.id;
 }
 
 /**
@@ -329,8 +340,9 @@ export async function jogarPelaCampanha(token: string, o: OpcoesJogada = {}) {
   }
   const fichaId = testeFrio ? undefined : await fichaDoEnvio(db, jogo.id, envio.clienteId, envio.id, validadeDoPresente(envio, jogo.validadeDias));
   // O teste cria e consome sua ficha somente depois de revalidar a campanha dentro da transação.
+  const conviteDaRoleta = jogo.tipo === "ROLETA" && (ehJornadaComRoleta(token) || campanhaDaRoletaDosFrios(envio.campanhaId));
   const jogada = await executarJogada(envio.clienteId, jogo.id, `campanha:${envio.id}`, { ...o, fichaId },
-    testeFrio ? { token, envioId: envio.id } : undefined);
+    conviteDaRoleta ? { token, envioId: envio.id, campanhaId: envio.campanhaId, testeFrio } : undefined);
   await db.campanhaEnvio.updateMany({ where: { id: envio.id, jogadaId: null }, data: { jogadaId: jogada.id, clicouEm: envio.clicouEm ?? new Date() } });
   return { jogada, jaJogou: false };
 }

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { exigirCliente } from "@/lib/auth/sessao";
 import { conviteDoCliente } from "@/lib/avaliacoes/convites";
 import { responderAvaliacao, schemaResposta } from "@/lib/avaliacoes/respostas";
@@ -8,9 +9,12 @@ import { corpo } from "@/lib/validacao";
 
 export const dynamic = "force-dynamic";
 
-export const GET = rota(async () => {
+export const GET = rota(async (req: Request) => {
   const s = await exigirCliente();
-  return NextResponse.json({ convite: await conviteDoCliente(s.clienteId) }, { headers: { "Cache-Control": "private, no-store" } });
+  const id = new URL(req.url).searchParams.get("convite");
+  const parse = z.string().min(1).max(40).nullable().safeParse(id);
+  const convite = parse.success ? await conviteDoCliente(s.clienteId, parse.data ?? undefined) : null;
+  return NextResponse.json({ convite }, { headers: { "Cache-Control": "private, no-store" } });
 });
 
 export const POST = rota(async (req: Request) => {

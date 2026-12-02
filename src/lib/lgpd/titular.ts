@@ -69,6 +69,7 @@ export async function exportarDados(clienteId: string) {
       beneficios: { select: { descricao: true, valorCentavos: true, status: true, motivo: true } },
       premiosGanhos: { select: { codigo: true, rotulo: true, status: true } },
       elegibilidadesMensais: { select: { competencia: true, pulouEm: true, criadoEm: true } },
+      visitasStories: { select: { criadoEm: true, consentiuEm: true, instalouEm: true, ultimaVisitaEm: true, rotas: true } },
       conversa: { select: { mensagens: { orderBy: { criadoEm: "asc" }, select: { autor: true, texto: true, criadoEm: true } } } },
     },
   });
@@ -111,6 +112,7 @@ export async function excluirConta(clienteId: string, usuarioId: string, sessaoV
     await tx.esperaHorario.deleteMany({ where: { clienteId } });
     await tx.listaEsperaPlano.deleteMany({ where: { clienteId } });
     await tx.avaliacaoMensalElegibilidade.deleteMany({ where: { clienteId } });
+    await tx.storiesVisita.deleteMany({ where: { clienteId } });
     await tx.agendamento.updateMany({ where: { clienteId }, data: { observacao: null } });
     await tx.pedidoAgendamento.updateMany({ where: { clienteId }, data: { observacao: null } });
     await tx.pedidoAgendamento.updateMany({ where: { clienteId, status: "PENDENTE" }, data: { status: "CANCELADO", decididoPorId: usuarioId, decididoEm: new Date() } });

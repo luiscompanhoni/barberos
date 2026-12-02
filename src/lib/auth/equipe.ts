@@ -1,3 +1,4 @@
+import { sincronizarAcessoEquipe } from "@/lib/whatsapp/equipe/acessos";
 import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { auditar, auditarMudanca } from "@/lib/auditoria";
@@ -142,6 +143,10 @@ export async function salvarAcesso(s: Sessao, id: string | null, d: EdicaoUsuari
       // Exceções da função anterior não devem reaparecer numa promoção futura.
       await tx.permissaoUsuario.deleteMany({ where: { usuarioId: u.id, permissao: { notIn: PERMISSOES.filter((p) => configuravel(u.papel, p.chave)).map((p) => p.chave) } } });
       const depois = await tx.usuario.findUniqueOrThrow({ where: { id: u.id }, include: incluirPerfil });
+      if (anterior && (anterior.papel !== u.papel || anterior.telefone !== u.telefone || anterior.ativo !== u.ativo || anterior.barbeiro?.ativo !== depois.barbeiro?.ativo)) {
+        await tx.acessoWhatsAppEquipe.updateMany({ where: { usuarioId: u.id }, data: { revisao: { increment: 1 } } });
+      }
+      if (u.ativo && u.telefoneVerificadoEm) await sincronizarAcessoEquipe(tx, u.id);
       if (anterior) await auditarMudanca(tx, s.usuarioId, "editar_acesso", "usuario", u.id, retrato(anterior), retrato(depois));
       else await auditar(tx, s.usuarioId, "criar", "usuario", u.id, retrato(depois));
       return { id: u.id, ok: true };

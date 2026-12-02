@@ -24,7 +24,8 @@ export async function responderAvaliacao(clienteId: string, entrada: z.infer<typ
     const agendamento = await tx.agendamento.findUnique({ where: { id: convite.agendamentoId }, select: { status: true, clienteId: true } });
     if (agendamento?.status !== "CONCLUIDO" || agendamento.clienteId !== clienteId) throw new ErroNegocio("Este atendimento não está concluído.", 409);
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`avaliacoes:${convite.barbeiroId}`}))`;
-    await tx.avaliacaoCliente.create({ data: { conviteId, ...dados, comentario: dados.comentario || null, criadoEm: agora } });
+    const notas = convite.campeonatoId ? { nota: dados.nota } : dados;
+    await tx.avaliacaoCliente.create({ data: { conviteId, ...notas, comentario: dados.comentario || null, criadoEm: agora } });
     if (convite.jogoId) {
       await tx.fichaJogo.createMany({ data: [{ clienteId, jogoId: convite.jogoId, origem: "AVALIACAO", referencia: convite.id,
         expiraEm: new Date(agora.getTime() + convite.recompensaValidadeDias * 86_400_000),

@@ -54,6 +54,7 @@ export async function POST(req: Request) {
     await Promise.allSettled(mensagens.map(async (m) => {
       try {
         await receberMensagem({
+          whatsappAutenticado: true,
           telefone: telefoneCanonico(m.waId),
           waId: m.waId,
           nomePerfil: m.nomePerfil,

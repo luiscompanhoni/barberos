@@ -2,6 +2,8 @@
 
 O objetivo é responder com atenção, concisão e contexto, executar somente o que o sistema consegue comprovar e transferir exceções com informação suficiente para a equipe agir. A base está em `src/lib/bot/conhecimento-atendimento.ts`, incorporada ao prompt. São 18 procedimentos; não houve fine-tuning dos pesos do modelo nem publicação em produção.
 
+Para novos planejamentos e roteiros, use a [base de atendimento do Leonel](leonel-base-operacional.md).
+
 ## Convite para o novo aplicativo
 
 No painel de Conversas, “Convidar para o novo app” inicia dois envios individuais pelo bot. A primeira mensagem é “Fala, {primeiro nome}!” e a segunda é “Aqui é o Leonel da Black.” O convite fica aguardando o cliente, inclusive se ele voltar outro dia.
@@ -21,6 +23,12 @@ Quando o WhatsApp confirma a leitura do último balão e o cliente ainda não re
 Na mensalidade, o Leonel reenvia a fatura vigente quando o sistema confirma o link do titular. Se houver plano ativo sem fatura em aberto no BarberOS, oferece a área do plano. Para uma nova adesão elegível, envia o checkout pessoal do plano escolhido. A pessoa entra com o mesmo número, termina o cadastro e confirma o pagamento recorrente no cartão pelo app. O convite vale 24 horas e a liberação exige `LEONEL_CHECKOUT_ADESAO_ATIVO=true`.
 
 A agenda aceita confirmação coloquial como “Pode, mano” para uma única vaga conferida. A escolha explícita de um horário oferecido pode seguir após um comentário breve, desde que os dados da reserva ainda coincidam com a consulta. O histórico de convites anteriores segue seu fluxo de abertura.
+
+## Prêmio da campanha da rádio ou do Instagram da Black
+
+O participante confirma o WhatsApp antes de girar. Se aceitou ajuda, ainda tem prêmio válido e ficou três horas sem agendar nem falar com a Black, o Leonel oferece ajuda uma vez no próximo ciclo permitido. Quando a pessoa aceita, ele pergunta qual atendimento quer e qual dia ou período prefere. Depois de verificar a agenda, confirma o horário e se a pessoa quer usar o prêmio no mesmo atendimento. Se a agenda estiver em transição, a recepção confirma pelo fluxo existente.
+
+A retomada usa [três balões fixos](../src/lib/bot/roteiros-ativos.ts), com pausa entre envios e nova conferência antes de cada balão. Uma resposta durante a sequência para os balões pendentes. No WhatsApp oficial, o primeiro contato fora da janela aguarda os três modelos pt_BR aprovados definidos em `.env.example`. **Conversas → Roleta da campanha** mostra se o contato foi iniciado ou se houve tentativa sem confirmação.
 
 ## Conversa do Leonel em 17/11
 

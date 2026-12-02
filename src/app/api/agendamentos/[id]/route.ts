@@ -8,6 +8,7 @@ import { corpo, zId, zInstante } from "@/lib/validacao";
 const statusAgendamento = z.enum(["MARCADO", "CONFIRMADO", "CHEGOU", "EM_ATENDIMENTO", "CONCLUIDO", "FALTOU", "CANCELADO"]);
 const schema = z.object({
   cadeiraId: zId.nullable().optional(),
+  clienteId: zId.optional(),
   motivo: z.string().trim().max(200).optional(),
   inicio: zInstante.optional(),
   fim: zInstante.optional(),

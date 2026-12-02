@@ -198,6 +198,7 @@ export async function executarAssinatura(nome: string, entrada: unknown, ctx: Co
         }) };
       }
       const pagamento = sit.cobrancaEmAberto && c ? await linkDaMensalidadeParaAtendimento(c.id, sit.cobrancaEmAberto.id) : null;
+      const renovacao = a.encerraEm ? null : a.proximoVencimento;
       return {
         texto: JSON.stringify({
           plano: a.plano.nome,
@@ -206,8 +207,9 @@ export async function executarAssinatura(nome: string, entrada: unknown, ctx: Co
           mensalidade: reais(a.precoCentavos),
           ...(assinaturaTesteUnico(a) ? { teste_interno: true, cobranca_unica: true, sem_renovacao_automatica: true } : {}),
           forma_pagamento: a.formaPagamento,
-          proxima_mensalidade: dataBr(a.proximoVencimento),
-          proxima_mensalidade_iso: a.proximoVencimento?.toISOString().slice(0, 10) ?? null,
+          proxima_mensalidade: dataBr(renovacao),
+          proxima_mensalidade_iso: renovacao?.toISOString().slice(0, 10) ?? null,
+          ...(a.encerraEm ? { encerramento_agendado_em: dataBr(a.encerraEm) } : {}),
           troca_solicitada: await alteracaoAtual(a.id),
           pagamento_em_aberto: sit.cobrancaEmAberto && {
             valor: reais(sit.cobrancaEmAberto.valorCentavos),
@@ -224,28 +226,32 @@ export async function executarAssinatura(nome: string, entrada: unknown, ctx: Co
       if (!sit || !c) return { texto: JSON.stringify({ assinatura_local: false, orientar: "Se a pessoa já paga um plano, confira o vínculo na equipe. Se quer contratar, apresente os planos atuais e ofereça o checkout depois da escolha." }) };
       const a = sit.assinatura;
       if (a.ofertaDezembro) return { texto: orientarOfertaDezembro(), erro: true };
-      if (ehCashbarber(a.gatewayId)) return { texto: JSON.stringify(CONFERIR_CASHBARBER), erro: true };
+      if (ehCashbarber(a.gatewayId)) return { texto: JSON.stringify(CONFERIR_CASHBARBER), erro: true, precisaEquipe: true };
       const aberta = sit.cobrancaEmAberto;
       const pagamento = aberta && (!e.forma || aberta.forma === e.forma)
         ? await linkDaMensalidadeParaAtendimento(c.id, aberta.id) : null;
       const portal = `${urlSite()}/c/planos`;
       if (pagamento?.link) return { texto: JSON.stringify({ link: pagamento.link, forma: aberta?.forma, cobranca_existente: true }) };
-      if (!aberta && a.status === "ATIVA" && sit.valida && !sit.pausada && !a.encerraEm && !a.operacaoInicial) {
+      if (!aberta && a.status === "ATIVA" && sit.valida && !sit.pausada && !a.operacaoInicial &&
+        (!a.encerraEm || +a.encerraEm > Date.now())) {
         return { texto: JSON.stringify({ cobranca_aberta_encontrada: false, forma_atual: a.formaPagamento, link_area_do_plano: portal,
-          orientar: "Explique que o BarberOS não encontrou mensalidade em aberto. Se for cartão, diga que a forma atual é recorrente. Pode enviar a área do plano. Se o titular viu uma pendência, pergunte de qual mês. Não transfira só por estar no cartão e não declare quitação." }) };
+          ...(a.encerraEm ? { encerramento_agendado_em: dataBr(a.encerraEm) } : {}),
+          orientar: a.encerraEm
+            ? "Diga que o BarberOS não encontrou mensalidade em aberto e informe a data de encerramento agendado. Se o titular viu uma pendência, pergunte de qual mês. Não declare quitação nem prometa renovação."
+            : "Explique que o BarberOS não encontrou mensalidade em aberto. Se for cartão, diga que a forma atual é recorrente. Pode enviar a área do plano. Se o titular viu uma pendência, pergunte de qual mês. Não transfira só por estar no cartão e não declare quitação." }) };
       }
       if (a.status === "PENDENTE" && a.tokenPublico && !a.operacaoInicial && (!e.forma || a.plano.formasPagamento.includes(e.forma))) {
         return { texto: JSON.stringify({ link: portal, orientar: "Abra a assinatura pendente no app e confira as opções de pagamento disponíveis." }) };
       }
       if (a.formaPagamento === "CARTAO" || aberta || a.operacaoInicial) {
-        return { texto: JSON.stringify({ link: portal, em_conferencia: true, orientar: "Confira com a equipe a cobrança e as tentativas do cartão antes de gerar outro Pix. Não diga que o cartão foi trocado ou suspenso." }), erro: true };
+        return { texto: JSON.stringify({ link: portal, em_conferencia: true, orientar: "Confira com a equipe a cobrança e as tentativas do cartão antes de gerar outro Pix. Não diga que o cartão foi trocado ou suspenso." }), erro: true, precisaEquipe: true };
       }
       return { texto: JSON.stringify({ link: portal, orientar: "Não há um link vigente confirmado. Confira a assinatura no app." }) };
     }
     case "link_adesao_plano": {
       const e = z.object({ plano_id: z.string().min(1).max(40) }).strict().parse(entrada);
       const c = await db.cliente.findUnique({ where: { telefone: ctx.telefone }, select: { id: true, excluidoEm: true } });
-      if (c?.excluidoEm) return { texto: "A recepção precisa conferir o cadastro antes de contratar.", erro: true };
+      if (c?.excluidoEm) return { texto: "A recepção precisa conferir o cadastro antes de contratar.", erro: true, precisaEquipe: true };
       if (c && await situacaoDoCliente(c.id)) return { texto: "Já existe uma assinatura em andamento. Use link_pagamento_assinatura para conferir a situação antes de orientar pagamento.", erro: true };
       const plano = await db.plano.findFirst({ where: { id: e.plano_id, ativo: true, visivel: true, compravel: true, vendaSomenteEquipe: false,
         formasPagamento: { has: "CARTAO" } } });

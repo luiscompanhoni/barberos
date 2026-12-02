@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { exigirPrazoDeEnvio } from "./prazo-envio";
 
 /**
  * WhatsApp nao oficial pela Evolution API (roda no mesmo servidor, conecta pelo QR code
@@ -23,12 +24,14 @@ export function tokenWebhookEvolution() {
 async function chamar<T>(metodo: string, caminho: string, corpo?: unknown, cancelar?: AbortSignal): Promise<{ status: number; json: T }> {
   const { url, chave } = config();
   const limite = AbortSignal.timeout(30_000);
-  const r = await fetch(`${url}${caminho}`, {
+  const requisicao = {
     method: metodo,
     headers: { apikey: chave, "Content-Type": "application/json" },
     body: corpo === undefined ? undefined : JSON.stringify(corpo),
     signal: cancelar ? AbortSignal.any([limite, cancelar]) : limite,
-  });
+  };
+  exigirPrazoDeEnvio();
+  const r = await fetch(`${url}${caminho}`, requisicao);
   const json = (await r.json().catch(() => ({}))) as T;
   return { status: r.status, json };
 }

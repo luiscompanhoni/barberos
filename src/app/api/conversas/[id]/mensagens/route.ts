@@ -3,7 +3,7 @@ import { z } from "zod";
 import { BALCAO, exigirSessao } from "@/lib/auth/sessao";
 import { db } from "@/lib/db";
 import { ErroNegocio, naoEncontrado, rota } from "@/lib/erros";
-import { temJanela24h } from "@/lib/whatsapp/canal";
+import { dentroJanela24h, temJanela24h } from "@/lib/whatsapp/canal";
 import { comPreferenciaDaConversa, enviarNaConversa } from "@/lib/whatsapp/conversas";
 import { corpo } from "@/lib/validacao";
 import { exigirOrigemAutenticacao } from "@/lib/auth/http-cliente";
@@ -23,8 +23,7 @@ export const POST = rota(async (req: Request, ctx: RouteContext<"/api/conversas/
     if (!resultado?.ok) throw new ErroNegocio(resultado?.erro ?? "O envio foi interrompido.", 502);
     return NextResponse.json({ ok: true, simulado: resultado.simulado }, { status: 201 });
   }
-  const janelaAberta = !!c.ultimaEntradaEm && Date.now() - c.ultimaEntradaEm.getTime() < 24 * 3_600_000;
-  if (!janelaAberta && temJanela24h()) {
+  if ((c.whatsappDirect || temJanela24h()) && !dentroJanela24h(c.ultimaEntradaEm)) {
     throw new ErroNegocio("O cliente não escreve há mais de 24h: o WhatsApp só permite mensagem livre depois que ele mandar algo.", 422);
   }
   if (c.estado !== "HUMANO") await comPreferenciaDaConversa(id, tx => tx.conversa.update({ where: { id }, data: { estado: "HUMANO" } }));

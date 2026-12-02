@@ -21,13 +21,13 @@ type Fase = "pronto" | "raspando" | "revelado" | "fim";
 const ORDEM = { COMUM: 0, RARO: 1, EPICO: 2, LENDARIO: 3 } as const;
 
 export function RaspadinhaBlack({ jogo, jogar, campanha = false, aoTerminar }: {
-  jogo: Pick<JogoCliente, "id" | "nome" | "fichas" | "vitrine" | "comoGanhar" | "pendente"> & { multiplicador?: number };
+  jogo: Pick<JogoCliente, "id" | "nome" | "fichas" | "vitrine" | "comoGanhar" | "pendente" | "estreia"> & { multiplicador?: number };
   jogar?: () => Promise<JogadaCliente>;
   campanha?: boolean;
-  aoTerminar?: () => void;
+  aoTerminar?: (confirmacao?: Promise<unknown>) => void;
 }) {
   const reduzido = useMovimentoReduzido();
-  const opcoes = useMemo(() => ({ jogar, revelarNoServidor: !campanha }), [jogar, campanha]);
+  const opcoes = useMemo(() => ({ jogar, revelarNoServidor: !campanha, estreia: jogo.estreia }), [jogar, campanha, jogo.estreia]);
   const { jogada, pedindo, erro, pedir, retomar, revelar, limpar } = useJogada(jogo.id, opcoes);
 
   const palco = useRef<HTMLElement>(null);
@@ -100,7 +100,7 @@ export function RaspadinhaBlack({ jogo, jogar, campanha = false, aoTerminar }: {
   const fechar = () => {
     setModal(false);
     setFase("fim");
-    aoTerminar?.();
+    if (jogada) aoTerminar?.(revelar(jogada));
   };
 
   const deNovo = () => {
@@ -111,7 +111,6 @@ export function RaspadinhaBlack({ jogo, jogar, campanha = false, aoTerminar }: {
     setModal(false);
     setFase("pronto");
     setRodada((r) => r + 1);
-    aoTerminar?.();
   };
 
   const botaoRaspar = () => {
@@ -168,7 +167,7 @@ export function RaspadinhaBlack({ jogo, jogar, campanha = false, aoTerminar }: {
                 <div className={css.bloqueio}>
                   <div className="px-6">
                     <p className="jogo-titulo text-xl">Sem raspadinhas</p>
-                    <p className="mt-2 text-xs text-zinc-400">Veja ao lado como conseguir mais.</p>
+                    {!jogo.estreia && jogo.comoGanhar.length > 0 && <p className="mt-2 text-xs text-zinc-400">Veja como conseguir mais abaixo.</p>}
                   </div>
                 </div>
               )}
@@ -219,7 +218,7 @@ export function RaspadinhaBlack({ jogo, jogar, campanha = false, aoTerminar }: {
               )}
             </div>
 
-            {fichas === 0 && !pendenteAtiva && fase !== "raspando" && jogo.comoGanhar.length > 0 && (
+            {fichas === 0 && !jogo.estreia && !pendenteAtiva && fase !== "raspando" && jogo.comoGanhar.length > 0 && (
               <div className="mt-5">
                 <p className="jogo-subtitulo text-[10px]">Conseguir mais</p>
                 <ul className="mt-2 grid gap-1.5 text-sm text-zinc-300">
@@ -239,6 +238,7 @@ export function RaspadinhaBlack({ jogo, jogar, campanha = false, aoTerminar }: {
         <ModalResultado
           jogada={jogada}
           campanha={campanha}
+          estreia={jogo.estreia}
           aoFechar={fechar}
           jogarDeNovo={fichas > 0 ? deNovo : undefined}
           fichasRestantes={fichas}

@@ -32,9 +32,9 @@ const espera = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const doisQuadros = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
 
 type Props = {
-  jogo: Pick<JogoCliente, "id" | "nome" | "raridade" | "premiosPorJogada"> & { fichas?: number };
+  jogo: Pick<JogoCliente, "id" | "nome" | "raridade" | "premiosPorJogada" | "estreia"> & { fichas?: number };
   aoFechar: () => void;
-  aoTerminar?: () => void;
+  aoTerminar?: (confirmacao?: Promise<unknown>) => void;
   pendente?: JogadaCliente | null;
   jogar?: () => Promise<JogadaCliente>;
   campanha?: boolean;
@@ -42,7 +42,7 @@ type Props = {
 
 export function AberturaCaixa({ jogo, aoFechar, aoTerminar, pendente = null, jogar, campanha = false }: Props) {
   const reduzido = useMovimentoReduzido();
-  const { pedir, retomar, revelar, limpar, erro } = useJogada(jogo.id, { jogar, revelarNoServidor: !campanha });
+  const { pedir, retomar, revelar, limpar, erro } = useJogada(jogo.id, { jogar, revelarNoServidor: !campanha, estreia: jogo.estreia });
 
   const [fase, setFase] = useState<Fase>("chegando");
   const [jogada, setJogada] = useState<JogadaCliente | null>(null);
@@ -63,6 +63,7 @@ export function AberturaCaixa({ jogo, aoFechar, aoTerminar, pendente = null, jog
   const exec = useRef(0);
   const emCurso = useRef(false);
   const jogadaRef = useRef<JogadaCliente | null>(null);
+  const pedido = useRef<Promise<JogadaCliente | null> | null>(null);
   const pendenteRef = useRef<JogadaCliente | null>(pendente);
   const pularRef = useRef(false);
   const reveladoRef = useRef(false);
@@ -163,6 +164,13 @@ export function AberturaCaixa({ jogo, aoFechar, aoTerminar, pendente = null, jog
     setFase("abrindo");
     el.style.transform = "";
     som.abertura();
+    if (!j.premios.length) {
+      tampa?.animate([{ opacity: 1 }, { transform: "translateY(-30%)", opacity: 0 }], { duration: reduzido ? 100 : 320, fill: "forwards" });
+      el.style.setProperty("--aberta", "1");
+      el.style.setProperty("--luz", "0");
+      await espera(reduzido ? 100 : 320);
+      return;
+    }
     if (reduzido) {
       tampa?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: "forwards" });
       el.style.setProperty("--aberta", "1");
@@ -309,6 +317,7 @@ export function AberturaCaixa({ jogo, aoFechar, aoTerminar, pendente = null, jog
     if (guardada) retomar(guardada);
     // a requisicao sai agora, enquanto o suspense roda
     const promessa = guardada ? Promise.resolve(guardada) : pedir();
+    pedido.current = promessa;
     setFase("suspense");
     const j = await suspense(tk, promessa, reduzido ? 350 : guardada ? 1500 : 2000);
     if (!vivo(tk)) return;
@@ -343,8 +352,8 @@ export function AberturaCaixa({ jogo, aoFechar, aoTerminar, pendente = null, jog
     exec.current++;
     pararSuspense();
     const j = jogadaRef.current;
-    if (j && (fase === "revelando" || fase === "resumo" || fase === "final")) revelarUmaVez(j);
-    aoTerminar?.();
+    const confirmacao = j && (fase === "resumo" || fase === "final") ? revelar(j) : pedido.current;
+    aoTerminar?.(confirmacao ?? undefined);
     aoFechar();
   };
 
@@ -354,7 +363,6 @@ export function AberturaCaixa({ jogo, aoFechar, aoTerminar, pendente = null, jog
     vibrar(10);
     const j = jogadaRef.current;
     if (j) revelarUmaVez(j);
-    aoTerminar?.();
     exec.current++;
     limpar();
     jogadaRef.current = null;
@@ -426,7 +434,7 @@ export function AberturaCaixa({ jogo, aoFechar, aoTerminar, pendente = null, jog
     <div ref={palcoRef} className={`${css.palco} jogo-fumaca`} role="dialog" aria-modal="true" aria-label={`Abrir ${jogo.nome}`}>
       <header className="relative z-30 flex items-start justify-between gap-3 px-4 pb-2" style={{ paddingTop: "max(14px, env(safe-area-inset-top))" }}>
         <div className="min-w-0">
-          <p className="jogo-subtitulo">{ROTULO_RARIDADE[jogo.raridade]} · {n} {n === 1 ? "prêmio garantido" : "prêmios garantidos"}</p>
+          <p className="jogo-subtitulo">{jogo.estreia ? "Caixa rara da estreia" : ROTULO_RARIDADE[jogo.raridade]}</p>
           <h2 className="jogo-titulo mt-1 truncate text-2xl">{jogo.nome}</h2>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -454,7 +462,8 @@ export function AberturaCaixa({ jogo, aoFechar, aoTerminar, pendente = null, jog
 
         {fimVisivel && jogada && (
           <div className={css.resumo}>
-            <p className="jogo-subtitulo">{jogada.premios.length ? "Você recebeu:" : "Não foi dessa vez"}</p>
+            <p className="jogo-subtitulo">{jogada.premios.length ? "Você recebeu" : "Não foi dessa vez"}</p>
+            {!jogada.premios.length && <p className="mt-2 text-sm text-[#d9ccb0]">A caixa veio vazia.</p>}
             <div className="flex flex-wrap justify-center gap-2">
               {jogada.premios.map((p, i) => (
                 <CartaPremio key={p.id} p={p} grande={jogada.premios.length === 1} className="jogo-surgir" style={{ animationDelay: `${i * 110}ms` }} />
@@ -508,6 +517,7 @@ export function AberturaCaixa({ jogo, aoFechar, aoTerminar, pendente = null, jog
           jogada={jogada}
           aoFechar={fechar}
           campanha={campanha}
+          estreia={jogo.estreia}
           jogarDeNovo={fichasRestantes > 0 ? jogarDeNovo : undefined}
           fichasRestantes={fichasRestantes}
         />

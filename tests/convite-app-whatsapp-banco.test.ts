@@ -204,7 +204,10 @@ describe.skipIf(!habilitado)("convite do Leonel pelo simulador do WhatsApp", () 
     await db.jornadaConviteApp.update({ where: { conversaId: id },
       data: { clicouEm: clique, proximaEm: depois } });
     expect(await rodarRetomadas(+depois, "America/Sao_Paulo", [clienteId!])).toBe(1);
-    expect((await falas(id)).at(-1)).toContain("Conseguiu terminar o cadastro?");
+    expect((await falas(id)).slice(-2)).toEqual([
+      expect.stringContaining("Conseguiu terminar o cadastro?"),
+      "Se travou em alguma etapa, me diz o que apareceu que eu te ajudo por aqui.",
+    ]);
     await receberMensagem({ telefone, texto: "Não, obrigado!", wamid: randomUUID() });
     const recusou = await db.jornadaConviteApp.findUniqueOrThrow({ where: { conversaId: id } });
     expect(recusou).toMatchObject({ parouEm: expect.any(Date), proximaEm: null });
@@ -235,8 +238,11 @@ describe.skipIf(!habilitado)("convite do Leonel pelo simulador do WhatsApp", () 
       expect((await Promise.all([rodar(prazo), rodar(prazo)])).sort()).toEqual(respondeu ? [0, 0] : [0, 1]);
       expect(await rodar(prazo + 2 * 86_400_000)).toBe(0);
       const mensagens = await falas(id);
-      expect(mensagens).toHaveLength(respondeu ? 4 : 5);
-      if (!respondeu) expect(mensagens.filter(texto => texto.includes("Opa! Conseguiu abrir o link"))).toHaveLength(1);
+      expect(mensagens).toHaveLength(respondeu ? 4 : 6);
+      if (!respondeu) expect(mensagens.slice(-2)).toEqual([
+        "Opa! Conseguiu abrir o link que te mandei?",
+        "Se precisar de ajuda, me chama por aqui.",
+      ]);
     } finally { vi.useRealTimers(); }
   });
 

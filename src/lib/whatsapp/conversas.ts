@@ -5,6 +5,7 @@ import { publicar } from "@/lib/eventos";
 import { travarInboxInstagram } from "@/lib/instagram/persistencia";
 import { dentroJanela24h, enviarTemplate, enviarTexto, enviarTextoLoteAutorizado, temJanela24h, type TemplateWhatsApp } from "./canal";
 import { instanteDaEntradaCloud } from "./horario-entrada";
+import type { RespostaWhatsAppDirect } from "./direct";
 import { atualizarPreferencia, travarPreferencia } from "./preferencia";
 import { telefoneCanonico } from "./webhook";
 
@@ -27,16 +28,17 @@ export async function obterConversa(telefone: string, extra: { waId?: string; no
  * Guarda a mensagem do cliente. Retorna null se esse wamid ja foi processado
  * (o WhatsApp reenvia webhooks quando nao recebe 200 a tempo).
  */
-export async function registrarEntrada(p: { telefone: string; waId?: string; nomePerfil?: string | null; texto: string; wamid?: string; optOut?: boolean; timestampCloud?: number }) {
-  const conversa = await obterConversa(p.telefone, { waId: p.waId, nomePerfil: p.nomePerfil });
+export async function registrarEntrada(p: { telefone: string; waId?: string; nomePerfil?: string | null; texto: string; wamid?: string; optOut?: boolean; timestampCloud?: number; whatsappDirect?: true }) {
+  const conversa = await obterConversa(p.telefone, { nomePerfil: p.nomePerfil });
   const viaCloud = p.timestampCloud !== undefined;
   const ultimaEntradaEm = viaCloud ? instanteDaEntradaCloud(p.timestampCloud!) : new Date(Date.now());
   const where = { id: conversa.id };
+  const dadosDaEntrada = { ultimaEntradaEm, whatsappDirect: p.whatsappDirect === true, ...(p.waId ? { waId: p.waId } : {}) };
   const atualizacoes = (tx: Pick<Prisma.TransactionClient, "conversa">) => [
-    tx.conversa.update({ where, data: { naoLidas: { increment: 1 }, ...(!viaCloud && ultimaEntradaEm ? { ultimaEntradaEm } : {}) } }),
+    tx.conversa.update({ where, data: { naoLidas: { increment: 1 }, ...(!viaCloud ? dadosDaEntrada : {}) } }),
     ...(viaCloud && ultimaEntradaEm ? [tx.conversa.updateMany({
       where: { ...where, OR: [{ ultimaEntradaEm: null }, { ultimaEntradaEm: { lt: ultimaEntradaEm } }] },
-      data: { ultimaEntradaEm },
+      data: dadosDaEntrada,
     })] : []),
   ];
   try {
@@ -88,13 +90,18 @@ export async function encaminharEntradaBloqueada(conversaId: string, texto: stri
 export async function enviarNaConversa(conversaId: string, texto: string, autor: AutorMensagem, opts: {
   conviteIndividual?: boolean; digitandoMs?: number; entrevistaPiloto?: boolean; respostaAtendimento?: boolean;
   aberturaLote?: { envioId: string; etapa: 0 | 1 }; aberturaTeste?: boolean; pararSeHumano?: boolean;
-  campanha?: boolean; templateAberturaCampanha?: TemplateWhatsApp; pagamentoConfirmado?: true; previaRoleta?: boolean;
+  campanha?: boolean; templateAberturaCampanha?: TemplateWhatsApp; pagamentoConfirmado?: true; previaRoleta?: boolean; respostaDirect?: RespostaWhatsAppDirect;
 } = {}) {
   const conversa = await db.conversa.findUniqueOrThrow({ where: { id: conversaId } });
   if (conversa.instagramIgsid) throw new ErroNegocio("Use o canal Instagram Direct para esta conversa.");
+  const direct = !!opts.respostaDirect || (autor === "EQUIPE" && conversa.whatsappDirect);
   let erro: string | null = null;
   let wamid: string | null = null;
   try {
+    if (direct && (!conversa.whatsappDirect || !dentroJanela24h(conversa.ultimaEntradaEm) ||
+      (opts.respostaDirect && opts.respostaDirect.timestamp !== conversa.ultimaEntradaEm?.getTime()))) {
+      throw new Error("A última mensagem pelo número oficial mudou ou a janela de 24h fechou.");
+    }
     if (autor === "SISTEMA" || opts.aberturaTeste || opts.pararSeHumano) {
       const cliente = await db.cliente.findUnique({ where: { telefone: conversa.telefone }, select: { aceitaMensagens: true, excluidoEm: true } });
       if (conversa.recusaAutomaticas || cliente?.aceitaMensagens === false) throw new Error("O contato pediu para não receber mensagens automáticas.");
@@ -108,7 +115,9 @@ export async function enviarNaConversa(conversaId: string, texto: string, autor:
     if (opts.campanha && temJanela24h() && !dentroJanela24h(conversa.ultimaEntradaEm) && !opts.templateAberturaCampanha) {
       throw new Error("A janela de 24h do WhatsApp oficial não está aberta para mensagens livres.");
     }
-    const resultado = opts.aberturaLote && autor === "SISTEMA"
+    const resultado = direct
+      ? await enviarTexto(opts.respostaDirect?.waId ?? destino, texto, opts.digitandoMs, origem, false, true)
+      : opts.aberturaLote && autor === "SISTEMA"
       ? await enviarTextoLoteAutorizado(opts.aberturaLote.envioId, conversa, texto, opts.aberturaLote.etapa)
       : opts.templateAberturaCampanha && opts.campanha && autor === "SISTEMA" && temJanela24h()
         ? await enviarTemplate(destino, opts.templateAberturaCampanha, "CAMPANHA")
@@ -126,7 +135,7 @@ export async function enviarNaConversa(conversaId: string, texto: string, autor:
 }
 
 /** Avisos da barbearia fora da janela de 24 h podem usar o modelo aprovado para sua finalidade. */
-export async function notificarCliente(telefone: string, texto: string, opcoes: { template?: string; apenasTextoLivre?: boolean; pararSeHumano?: boolean; campanha?: boolean; pagamentoConfirmado?: true } = {}) {
+export async function notificarCliente(telefone: string, texto: string, opcoes: { template?: string; modeloExplicito?: TemplateWhatsApp; apenasTextoLivre?: boolean; pararSeHumano?: boolean; campanha?: boolean; pagamentoConfirmado?: true } = {}) {
   const conversa = await obterConversa(telefone);
   const cliente = conversa.clienteId
     ? await db.cliente.findUnique({ where: { id: conversa.clienteId }, select: { nome: true, aceitaMensagens: true } })
@@ -147,11 +156,12 @@ export async function notificarCliente(telefone: string, texto: string, opcoes: 
   }
 
   const template = opcoes.campanha ? opcoes.template : opcoes.template || process.env.WHATSAPP_TEMPLATE_AVISO;
+  const modelo = opcoes.modeloExplicito ?? (template ? { nome: template, parametros: [cliente?.nome.split(" ")[0] ?? "cliente", texto] } : null);
   let erro: string | null = null;
   let wamid: string | null = null;
   if (opcoes.apenasTextoLivre) {
     erro = "A janela de 24h do WhatsApp oficial não está aberta para mensagens livres.";
-  } else if (!template) {
+  } else if (!modelo) {
     erro = opcoes.campanha ? "Fora da janela de 24h e sem modelo de campanha aprovado." : "Fora da janela de 24h e WHATSAPP_TEMPLATE_AVISO não configurado: aviso não enviado.";
   } else {
     try {
@@ -161,10 +171,7 @@ export async function notificarCliente(telefone: string, texto: string, opcoes: 
       ]);
       if (atual?.recusaAutomaticas || titular?.aceitaMensagens === false) throw new Error("O contato pediu para não receber mensagens automáticas.");
       if (opcoes.pararSeHumano && (atual?.estado !== "BOT" || titular?.excluidoEm)) throw new Error("Contato indisponível para envio automático.");
-      wamid = (await enviarTemplate(conversa.waId ?? telefone, {
-        nome: template,
-        parametros: [cliente?.nome.split(" ")[0] ?? "cliente", texto],
-      }, opcoes.pagamentoConfirmado ? "PAGAMENTO_CONFIRMADO" : opcoes.campanha ? "CAMPANHA" : "TEMPLATE")).wamid;
+      wamid = (await enviarTemplate(conversa.waId ?? telefone, modelo, opcoes.pagamentoConfirmado ? "PAGAMENTO_CONFIRMADO" : opcoes.campanha ? "CAMPANHA" : "TEMPLATE")).wamid;
     } catch (e) {
       erro = (e as Error).message;
     }
@@ -172,7 +179,7 @@ export async function notificarCliente(telefone: string, texto: string, opcoes: 
   if (erro) console.error(`[whatsapp] aviso para ${telefone}:`, erro);
   const m = await db.mensagem.create({ data: { conversaId: conversa.id, autor: "SISTEMA", texto, wamid, erro } });
   publicar({ tipo: "conversa", conversaId: conversa.id });
-  return { ok: !erro, erro, mensagemId: m.id };
+  return { ok: !erro, erro, mensagemId: m.id, wamid };
 }
 
 /** Dispara sem bloquear quem chamou (avisos nao devem travar a agenda). */

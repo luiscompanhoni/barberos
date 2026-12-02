@@ -6,10 +6,12 @@ import { api } from "@/lib/cliente-api";
 import { ChecklistCadastro } from "./ChecklistCadastro";
 import { ChecklistClassificacao } from "./ChecklistClassificacao";
 import { FotosTarefa } from "./FotosTarefa";
+import { ROTULOS_RETORNO, type RetornoChecklist } from "@/lib/checklist/dezembro-regras";
 
 type Item = {
   id: string; titulo: string; horario: string | null; feito: boolean; feitoEm: string | null; feitoPor: string | null;
   pontos: number; avaliacao: "VALIDADO" | "RE" | null; avaliadoPor: string | null; motivoRe: string | null; fotos: number;
+  retorno?: RetornoChecklist | null;
 };
 type Pessoa = { id: string; nome: string; funcao: string; telefone: string; link: string; pontos: number; itens: Item[] };
 
@@ -124,6 +126,7 @@ export function ChecklistTela() {
                               {i.feito && i.feitoEm && <span className="block text-[11px] text-zinc-500 no-underline">{hora(i.feitoEm)}{i.feitoPor && i.feitoPor !== "link" ? ` · marcado por ${i.feitoPor}` : ""}</span>}
                             </span>
                           </button>
+                          {i.retorno && <p className="pb-1 pl-7 text-xs text-zinc-600"><b>{ROTULOS_RETORNO[i.retorno.situacao]}</b> · {i.retorno.nota}</p>}
                           <Avaliacao i={i} pontosRe={pontosRe} aoAvaliar={(a) => avaliar(i, p.nome, a)} />
                           <FotosTarefa itemId={i.id} quantidade={i.fotos} validada={i.avaliacao === "VALIDADO"} />
                         </li>

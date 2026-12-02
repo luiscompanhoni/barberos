@@ -1,8 +1,10 @@
+import { sincronizarAcessoEquipe } from "@/lib/whatsapp/equipe/acessos";
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { ehHomologacao } from "@/lib/ambiente";
 import { db } from "@/lib/db";
 import { ErroNegocio } from "@/lib/erros";
 import { enviarCodigoAcesso } from "@/lib/whatsapp/canal";
+import { VERSAO_TERMOS } from "@/lib/lgpd/textos";
 import { auditar } from "@/lib/auditoria";
 
 const VALIDADE_MS = 5 * 60_000;
@@ -10,10 +12,10 @@ const ESPERA_REENVIO_MS = 60_000;
 const MAX_TENTATIVAS = 5;
 const MAX_CODIGOS_HORA = 5;
 
-type FinalidadeCodigo = "acesso" | "recuperacao";
+type FinalidadeCodigo = "acesso" | "recuperacao" | "roleta";
 function hash(telefone: string, codigo: string, finalidade: FinalidadeCodigo = "acesso") {
   return createHmac("sha256", process.env.SESSION_SECRET ?? "")
-    .update(`${finalidade === "recuperacao" ? "recuperacao:" : ""}${telefone}:${codigo}`)
+    .update(`${finalidade === "acesso" ? "" : finalidade + ":"}${telefone}:${codigo}`)
     .digest("hex");
 }
 
@@ -66,7 +68,7 @@ export async function solicitarCodigo(telefone: string, area: Area = "equipe", f
     }
 
     const usuario = await tx.usuario.findUnique({ where: { telefone }, include: { cliente: { select: { excluidoEm: true } } } });
-    if (usuario && !usuario.ativo) return null;
+    if (usuario && (!usuario.ativo || (finalidade === "roleta" && usuario.papel !== "CLIENTE"))) return null;
     if (usuario?.papel === "CLIENTE" && usuario.cliente?.excluidoEm) return null;
     if (!usuario && area === "equipe") return null;
     if (finalidade === "recuperacao" && (usuario?.papel !== "CLIENTE" || !usuario.cliente || usuario.cliente.excluidoEm)) return null;
@@ -92,7 +94,8 @@ const incluir = { barbeiro: { select: { id: true, ativo: true } }, cliente: { se
  * Login comum só cria acesso para uma ficha existente. Criar ficha nova é uma
  * opção interna exclusiva dos fluxos que já validaram o cadastro completo.
  */
-export async function verificarCodigo(telefone: string, codigo: string, area: Area = "equipe", finalidade: FinalidadeCodigo = "acesso", opcoes: { permitirNovoCadastro?: boolean } = {}) {
+export async function verificarCodigo(telefone: string, codigo: string, area: Area = "equipe", finalidade: FinalidadeCodigo = "acesso", opcoes: { permitirNovoCadastro?: boolean; cadastroRoleta?: { nome: string; aceitaMensagens: boolean } } = {}) {
+  const cadastroRoleta = finalidade === "roleta" ? opcoes.cadastroRoleta : undefined;
   const invalido = new ErroNegocio("Código inválido ou expirado.", 401, "codigo_invalido");
   const consumiu = await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`auth-telefone:${telefone}`}))`;
@@ -122,22 +125,23 @@ export async function verificarCodigo(telefone: string, codigo: string, area: Ar
     if (usuario) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`auth-usuario:${usuario.id}`}))`;
       usuario = await tx.usuario.findUniqueOrThrow({ where: { id: usuario.id }, include: incluir });
-      if (!usuario.ativo) throw invalido;
+      if (!usuario.ativo || (finalidade === "roleta" && usuario.papel !== "CLIENTE")) throw invalido;
       if (usuario.papel === "CLIENTE" && usuario.cliente?.excluidoEm) throw invalido;
       if (finalidade === "recuperacao") {
         if (usuario.papel !== "CLIENTE" || !usuario.cliente) throw invalido;
         const cliente = await tx.cliente.findUnique({ where: { id: usuario.cliente.id } });
         if (!cliente || cliente.excluidoEm) throw invalido;
       }
-      // A prova do celular nunca altera credenciais nem permissões da equipe.
       if (usuario.papel !== "CLIENTE") {
-        if (usuario.telefoneVerificadoEm || (!ehHomologacao() && process.env.OTP_PROVIDER !== "whatsapp")) return usuario;
-        const atualizado = await tx.usuario.update({
-          where: { id: usuario.id, telefone, ativo: true, papel: usuario.papel },
-          data: { telefoneVerificadoEm: new Date() }, include: incluir,
-        });
-        await auditar(tx, atualizado.id, "equipe_confirmar_celular", "usuario", atualizado.id);
-        return atualizado;
+        if (!usuario.telefoneVerificadoEm && (ehHomologacao() || process.env.OTP_PROVIDER === "whatsapp")) {
+          usuario = await tx.usuario.update({
+            where: { id: usuario.id, telefone, ativo: true, papel: usuario.papel },
+            data: { telefoneVerificadoEm: new Date() }, include: incluir,
+          });
+          await auditar(tx, usuario.id, "equipe_confirmar_celular", "usuario", usuario.id);
+        }
+        if (finalidade === "acesso" && usuario.telefoneVerificadoEm) await sincronizarAcessoEquipe(tx, usuario.id);
+        return usuario;
       }
       if (!usuario.telefoneVerificadoEm) {
         // Cadastros legados podiam criar senha sem comprovar o número. A primeira
@@ -149,19 +153,33 @@ export async function verificarCodigo(telefone: string, codigo: string, area: Ar
         }, include: incluir });
         await auditar(tx, usuario.id, "cliente_confirmar_celular", "usuario", usuario.id, { revogouCredenciaisLegadas: true });
       }
-      if (usuario.cliente) return usuario;
+      if (usuario.cliente) {
+        if (cadastroRoleta) {
+          await tx.cliente.updateMany({
+            where: { id: usuario.cliente.id, OR: [{ termosVersao: null }, { termosVersao: { not: VERSAO_TERMOS } }] },
+            data: { termosVersao: VERSAO_TERMOS, termosAceitosEm: new Date() },
+          });
+          await tx.cliente.updateMany({ where: { id: usuario.cliente.id, nome: "" }, data: { nome: cadastroRoleta.nome } });
+        }
+        return usuario;
+      }
     } else {
       if (area !== "cliente" || finalidade === "recuperacao") throw invalido;
       const cliente = await tx.cliente.findUnique({ where: { telefone } });
       if (cliente?.usuarioId || cliente?.excluidoEm) throw invalido;
-      if (!cliente && !opcoes.permitirNovoCadastro) {
+      if (!cliente && !opcoes.permitirNovoCadastro && !cadastroRoleta) {
         throw new ErroNegocio("Para criar sua conta, preencha o cadastro completo e solicite um novo código de confirmação.", 409, "cadastro_necessario");
       }
-      usuario = await tx.usuario.create({ data: { telefone, nome: cliente?.nome ?? "", papel: "CLIENTE", telefoneVerificadoEm: new Date() }, include: incluir });
+      usuario = await tx.usuario.create({ data: { telefone, nome: cliente?.nome || cadastroRoleta?.nome || "", papel: "CLIENTE", telefoneVerificadoEm: new Date() }, include: incluir });
     }
     const cliente = await tx.cliente.findUnique({ where: { telefone } });
     if (cliente?.excluidoEm || (cliente?.usuarioId && cliente.usuarioId !== usuario.id)) throw invalido;
-    await tx.cliente.upsert({ where: { telefone }, create: { telefone, nome: usuario.nome, usuarioId: usuario.id }, update: { usuarioId: usuario.id } });
+    await tx.cliente.upsert({
+      where: { telefone },
+      create: { telefone, nome: usuario.nome, usuarioId: usuario.id,
+        ...(cadastroRoleta ? { termosVersao: VERSAO_TERMOS, termosAceitosEm: new Date(), aceitaMensagens: cadastroRoleta.aceitaMensagens } : {}) },
+      update: { usuarioId: usuario.id },
+    });
     return tx.usuario.findUniqueOrThrow({ where: { id: usuario.id }, include: incluir });
   });
 }

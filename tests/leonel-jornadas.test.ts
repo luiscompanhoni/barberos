@@ -38,11 +38,28 @@ describe("jornadas de campanha do Leonel", () => {
       images: [{ url: expect.stringContaining("/previa-roleta-ygor-v1.jpg"), width: 1200, height: 630 }] });
     expect(falas.join(" ")).not.toMatch(/responda parar/i);
   });
+  it("anuncia o presente do frio num balão curto antes de mandar o link", () => {
+    const link = destinoDaJornada(tokenDaJornada("frio", "d".repeat(32)));
+    expect(aberturaDaJornada("frio", "João", link)).toEqual([
+      "Fala, João, tudo bem? Aqui é o Leonel da Black.",
+      "Faz tempo que tu não passa por aqui! Tem um presente pra tua volta. Abre o link e gira a roleta da Black. 🎁",
+      link,
+    ]);
+  });
   it("espera cinco horas da última atividade e oferece ajuda adequada à etapa", () => {
     expect(instanteDeRetomada(agora)).toEqual(cincoHoras);
     expect(instanteDeAjudaAposLeitura(agora, cincoHoras)).toEqual(new Date("2026-11-22T18:00:00Z"));
-    expect(mensagemDaRetomada("João", "cadastro", "/c/entrar")).toContain("cadastro");
-    expect(mensagemDaRetomada("João", "roleta", "/c/r/teste")).toContain("girar");
-    expect(mensagemDaRetomada("João", "agenda", "/c/entrar")).toContain("horário");
+    expect(mensagemDaRetomada("João", "cadastro")).toEqual([
+      "Oi, João! Conseguiu terminar o cadastro?",
+      "Se travou em alguma etapa, me diz o que apareceu que eu te ajudo por aqui.",
+    ]);
+    expect(mensagemDaRetomada("João", "roleta")).toEqual([
+      "Oi, João! Conseguiu girar a roleta da Black?",
+      "Se a tela travou, me diz o que apareceu.",
+    ]);
+    expect(mensagemDaRetomada("João", "agenda")).toEqual([
+      "Oi, João! Quer uma mão pra marcar teu próximo horário?",
+      "Me diz o serviço e o dia que fica bom pra ti.",
+    ]);
   });
 });

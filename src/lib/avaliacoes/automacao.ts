@@ -13,14 +13,14 @@ export async function processarConvitesAvaliacao(opts: { clienteIds?: string[] }
   const clientes = await db.agendamento.findMany({ where: {
     status: "CONCLUIDO", adicionalDeId: null, fim: { gte: cfg.ativaDesde, lte: agora },
     ...(opts.clienteIds ? { clienteId: { in: opts.clienteIds } } : {}),
-    cliente: { conviteAvaliacao: null, agendamentos: { none: { status: "CONCLUIDO", adicionalDeId: null, fim: { lt: cfg.ativaDesde } } } },
+    cliente: { convitesAvaliacao: { none: { campeonatoId: null } }, agendamentos: { none: { status: "CONCLUIDO", adicionalDeId: null, fim: { lt: cfg.ativaDesde } } } },
   }, distinct: ["clienteId"], select: { clienteId: true }, take: 200 });
   for (const c of clientes) await assegurarConvitePrimeiraVisita(c.clienteId, agora);
   const fuso = (await configuracao()).fuso;
   if (!cfg.whatsapp || !horarioComercial(agora.getTime(), fuso)) return 0;
   const registrados = await db.automacaoEnviada.findMany({ where: { tipo: "AVALIACAO" }, select: { chave: true } });
   const convites = await db.conviteAvaliacao.findMany({ where: {
-    id: { notIn: registrados.map(e => e.chave) },
+    id: { notIn: registrados.map(e => e.chave) }, campeonatoId: null,
     respondidaEm: null, expiraEm: { gt: agora }, cliente: { aceitaMensagens: true },
     ...(opts.clienteIds ? { clienteId: { in: opts.clienteIds } } : {}),
   }, include: { cliente: { select: { telefone: true } } }, orderBy: { criadoEm: "asc" }, take: 100 });

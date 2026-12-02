@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ sessao: vi.fn(), encerrar: vi.fn(), usuario: vi.fn(), cliente: vi.fn(), remover: vi.fn(), alterar: vi.fn(), audit: vi.fn(), trava: vi.fn(), agendaTx: vi.fn() }));
+const m = vi.hoisted(() => ({ sessao: vi.fn(), encerrar: vi.fn(), usuario: vi.fn(), cliente: vi.fn(), remover: vi.fn(), removerStories: vi.fn(), alterar: vi.fn(), audit: vi.fn(), trava: vi.fn(), agendaTx: vi.fn() }));
 vi.mock("@/lib/auth/sessao", () => ({ exigirCliente: m.sessao, encerrarSessao: m.encerrar }));
 vi.mock("@/lib/auditoria", () => ({ auditar: m.audit }));
 vi.mock("@/lib/db", () => {
@@ -9,6 +9,7 @@ vi.mock("@/lib/db", () => {
     pagamentoAntecipado: tabela, linkPagamento: tabela, comanda: tabela, agendamento: tabela, conversa: tabela,
     codigoLogin: tabela, esperaHorario: tabela, listaEsperaPlano: tabela, avaliacaoMensalElegibilidade: tabela,
     pedidoAgendamento: tabela, identidadeSocial: tabela, fluxoSocial: tabela,
+    storiesVisita: { deleteMany: m.removerStories },
   };
   return { db: { ...db, $transaction: (cb: (tx: typeof db) => unknown) => cb({ ...db, agendamento: { ...tabela, count: m.agendaTx } }) } };
 });
@@ -40,6 +41,7 @@ describe("exclusão revalida a sessão antes de apagar", () => {
     const r = await POST(req({ acao: "excluir", confirmacao: "EXCLUIR" }));
     expect(r.status).toBe(200); expect(await r.json()).toEqual({ excluida: true });
     expect(m.remover).toHaveBeenCalled(); expect(m.encerrar).toHaveBeenCalledTimes(1);
+    expect(m.removerStories).toHaveBeenCalledWith({ where: { clienteId: "cliente" } });
     expect(m.alterar).toHaveBeenCalledWith({ where: { assinatura: { clienteId: "cliente" } }, data: { ip: null, agenteUsuario: null } });
     expect(m.alterar).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "usuario" }, data: expect.objectContaining({ ativo: false, sessaoVersao: { increment: 1 } }) }));
   });

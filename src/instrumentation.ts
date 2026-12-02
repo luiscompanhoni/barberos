@@ -28,6 +28,7 @@ export async function register() {
   // Lembretes, pos-falta, pos-atendimento e reativacao (a cada 5 min).
   (await import("@/lib/automacoes/rotina")).agendarAutomacoes();
   (await import("@/lib/instagram/recuperacao")).iniciarRecuperacaoInstagram();
+  (await import("@/lib/campeonato/rotina-global")).iniciarRotinaCampeonato();
   if (process.env.NODE_ENV !== "production") return;
 
   const faltando = ["DATABASE_URL", "SESSION_SECRET"].filter((k) => !process.env[k]);

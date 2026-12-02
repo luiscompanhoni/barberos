@@ -1,12 +1,14 @@
 import { confirmarLembreteConvite } from "@/lib/convites/confirmar";
 import { enderecoDoConvite } from "@/lib/convites/link";
 import { continuarCampanha } from "@/lib/campanhas/continuacao";
+import { contextoLeonelDivulgacao } from "@/lib/jogos/divulgacao-relatorio";
 import { registrarEntradaJornadaRoleta } from "@/lib/jogos/jornada-roleta";
 import { NOTA_UPSELL, tratarRespostaRoleta } from "./resposta-roleta";
 import { urlSite } from "@/lib/dominios";
 import { quarentenaRestauracao } from "@/lib/recuperacao/quarentena";
 import { contextoDaJornada } from "@/lib/convites/resposta";
-import { AVISO_TROCA_APP, continuacaoConviteApp, respostaAoConvite } from "./convite-app-textos";
+import { avisosRecentes } from "./avisos-recentes";
+import { continuacaoConviteApp, respostaAoConvite, respostaAoPedidoDeLinkDoApp } from "./convite-app-textos";
 import { naFila, temTurnoNaFila } from "@/lib/whatsapp/fila-conversa";
 import { contemConviteEntrevista, comandoReservadoEntrevista, processarBotEntrevista, registroSeguroEntrevista } from "./entrevistas";
 import { estadoPiloto } from "@/lib/whatsapp/piloto";
@@ -14,7 +16,6 @@ import { atendimentoAposPiloto, permitePiloto, recursoPiloto } from "@/lib/whats
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { publicar } from "@/lib/eventos";
 import { configuracao } from "@/lib/agenda/carregar";
 import { encaminharEntradaBloqueada, enviarNaConversa, registrarEntrada } from "@/lib/whatsapp/conversas";
 import { dentroJanela24h, provedorWhatsApp } from "@/lib/whatsapp/canal";
@@ -23,16 +24,23 @@ import { indicarDigitacaoEvolution } from "@/lib/whatsapp/evolution";
 import { telefoneCanonico } from "@/lib/whatsapp/webhook";
 import { situacaoDoCliente } from "@/lib/assinaturas/servico";
 import { ofertaDezembroEmHomologacao } from "@/lib/oferta-dezembro/config";
-import { APRESENTACAO_REATIVACAO, pediuParar } from "@/lib/automacoes/regras";
+import { pediuParar } from "@/lib/automacoes/regras";
 import { executarTurno, type Modelo } from "./agente";
 import { dividirEmBolhas, tempoDigitando } from "./bolhas";
 import { esperarBolha, historicoEntregue, ultimaAtividade } from "./resposta-entregue";
 import { contextoDaMensagem, promptSistema } from "./prompt";
-import { historicoSemImagens, prepararMidia, type ImagemBot } from "./multimodal";
+import { historicoSemImagens, prepararMidia } from "./multimodal";
+import { interpretarEntrada, orientarMidiaIlegivel, type CarregarMidiaEntrada } from "./midia-atendimento";
 import type { MidiaRecebida } from "@/lib/whatsapp/midia-tipos";
+import type { RespostaWhatsAppDirect } from "@/lib/whatsapp/direct";
 import { atualizarPreferencia, travarPreferencia } from "@/lib/whatsapp/preferencia";
 import { destinatarioTesteEquipe, destinoTesteIndividual, testeEquipeAtivo, testeIndividualConfigurado } from "@/lib/whatsapp/teste-equipe";
-import { OPERACOES_PRIVADAS } from "./ferramentas-operacao";
+import { identificarEntradaEquipe, tratarEntradaEquipe } from "@/lib/whatsapp/equipe/entrada";
+import { tratarEntradaDeProposta } from "@/lib/whatsapp/equipe/remarcacao";
+import { OPERACOES_EQUIPE_LEGADAS, OPERACOES_PRIVADAS } from "./ferramentas-operacao";
+import { FERRAMENTAS } from "./ferramentas";
+import { transferirComNota, transferirComResumo } from "./handoff";
+import { pedidoDePessoa, PERGUNTA_DE_TRIAGEM, podeTentarResolver, retomarContexto } from "./triagem-atendimento";
 
 /** Sessao com o modelo reinicia depois desse tempo sem mensagens (ou se ficar longa demais). */
 const SESSAO_INATIVA_MS = 3 * 3_600_000;
@@ -41,18 +49,31 @@ const FERRAMENTAS_TESTE_REATIVACAO = new Set([
   "minha_preferencia_de_atendimento", "listar_servicos", "meus_agendamentos", "listar_planos",
   "minha_assinatura", "link_pagamento_assinatura", "consultar_produto", "minhas_comandas_abertas", "chamar_atendente",
 ]);
+const FERRAMENTAS_ATENDIMENTO = new Set(FERRAMENTAS.map(f => f.name).filter(nome => !OPERACOES_EQUIPE_LEGADAS.has(nome)));
 
 // Entradas e turnos têm FIFO próprio: uma pausa nunca atrasa o registro de PARAR.
 const g = globalThis as unknown as { entradaBotAtual?: Map<string, AbortController> };
 const entradasAtuais = (g.entradaBotAtual ??= new Map());
 
-export type Entrada = { telefone: string; waId?: string; nomePerfil?: string | null; texto: string | null; wamid?: string; midia?: MidiaRecebida; timestampCloud?: number };
+export type Entrada = { telefone: string; waId?: string; nomePerfil?: string | null; texto: string | null; wamid?: string; midia?: MidiaRecebida; timestampCloud?: number; whatsappDirect?: true; whatsappAutenticado?: true };
 type ConversaRegistrada = NonNullable<Awaited<ReturnType<typeof registrarEntrada>>>;
 
 /** Mensagem que chegou (webhook ou simulador) -> registra, responde com o bot se for o caso. */
-export function receberMensagem(e: Entrada, opts: { modelo?: Modelo } = {}) {
-  const aguardavaTurno = temTurnoNaFila(e.telefone);
+export function receberMensagem(e: Entrada, opts: { modelo?: Modelo } = {}): Promise<void> {
   const optOut = !!e.texto && pediuParar(e.texto);
+  const audio = e.midia?.tipo === "audio" ? e.midia : undefined;
+  let transcricao: ReturnType<typeof prepararMidia> | undefined;
+  const carregarMidia = audio ? () => transcricao ??= prepararMidia(audio, e.waId ?? e.telefone) : undefined;
+  const atendimento = () => receberMensagemCliente(e, opts, optOut, carregarMidia);
+  if (!e.whatsappAutenticado) return atendimento();
+  return naFila(`identidade:${e.telefone}`, async () => {
+    const equipe = await identificarEntradaEquipe(e, optOut);
+    return { turno: equipe ? tratarEntradaEquipe(e, equipe, opts.modelo, carregarMidia).then(tratado => tratado ? undefined : atendimento()) : atendimento() };
+  }).then(({ turno }) => turno);
+}
+
+function receberMensagemCliente(e: Entrada, opts: { modelo?: Modelo }, optOut: boolean, carregarMidia?: CarregarMidiaEntrada) {
+  const aguardavaTurno = temTurnoNaFila(e.telefone);
   const registro = naFila(`entrada:${e.telefone}`, async () => {
     const texto = e.texto ?? "[mensagem que não e texto: áudio, foto, figurinha ou documento]";
     const conversa = await registrarEntrada({ ...e, texto: registroSeguroEntrevista(texto), optOut });
@@ -69,15 +90,21 @@ export function receberMensagem(e: Entrada, opts: { modelo?: Modelo } = {}) {
     try {
       // O turno anterior pode ter atualizado sessão ou transferido para a equipe.
       const conversa = aguardavaTurno ? await db.conversa.findUniqueOrThrow({ where: { id: entrada.conversa.id } }) : entrada.conversa;
-      await processar(e, opts, conversa, optOut, entrada.controle.signal);
+      await processar(e, opts, conversa, optOut, entrada.controle.signal, carregarMidia);
     } finally {
       if (entradasAtuais.get(e.telefone) === entrada.controle) entradasAtuais.delete(e.telefone);
     }
   });
 }
 
-async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: ConversaRegistrada, optOut: boolean, sinal: AbortSignal) {
+async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: ConversaRegistrada, optOut: boolean, sinal: AbortSignal, carregarMidia?: CarregarMidiaEntrada) {
   const inicioTurno = new Date();
+  const transferencia = { entradaId: e.wamid, ultimaEntradaEm: conversa.ultimaEntradaEm, recusaAutomaticas: conversa.recusaAutomaticas };
+  const transferir = (nota: string) => !sinal.aborted && transferirComNota(conversa.id, nota, transferencia);
+  const respostaDirect: RespostaWhatsAppDirect | undefined = e.whatsappDirect && e.waId && e.timestampCloud
+    ? { waId: e.waId, timestamp: e.timestampCloud } : undefined;
+  const responder = (mensagem: string, opcoes: Parameters<typeof enviarNaConversa>[3] = {}) =>
+    enviarNaConversa(conversa.id, mensagem, "BOT", { ...opcoes, ...(respostaDirect && { respostaDirect }) });
   const texto = e.texto ?? "[mensagem que não e texto: áudio, foto, figurinha ou documento]";
   const testeEquipe = await destinatarioTesteEquipe(conversa.telefone);
   const testeIndividual = testeEquipe && testeIndividualConfigurado();
@@ -86,7 +113,9 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
   };
   if (e.timestampCloud !== undefined) {
     const enviadaEm = instanteDaEntradaCloud(e.timestampCloud);
-    if (!dentroJanela24h(enviadaEm) || enviadaEm?.getTime() !== conversa.ultimaEntradaEm?.getTime()) return encaminhar();
+    if (enviadaEm?.getTime() !== conversa.ultimaEntradaEm?.getTime()) return;
+    if (!dentroJanela24h(enviadaEm)) return encaminhar();
+    if (e.whatsappDirect && (!respostaDirect || !conversa.whatsappDirect)) return;
   }
   const quarentena = quarentenaRestauracao();
   const roleta = !testeEquipe && !sinal.aborted && !quarentena && e.midia?.tipo !== "audio"
@@ -94,6 +123,7 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
   if ((quarentena || testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") && !testeEquipe) {
     return encaminhar(roleta?.tipo === "UPSELL" ? NOTA_UPSELL : undefined);
   }
+  if (e.whatsappAutenticado && await tratarEntradaDeProposta(e, conversa, optOut, sinal, resposta => responder(resposta, { respostaAtendimento: true }))) return;
   const estadoAtual = () => db.conversa.findUnique({ where: { id: conversa.id }, select: { estado: true, ultimaEntradaEm: true, recusaAutomaticas: true } });
   const aindaComBot = async () => {
     if (sinal.aborted || (testeIndividual && !destinoTesteIndividual())) return false;
@@ -107,7 +137,7 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
       if (optOut) return;
       if (!permitePiloto(piloto, conversa.telefone, "ENTREVISTA_PILOTO") || conversa.estado === "HUMANO") return encaminhar();
       const r = await processarBotEntrevista({ conversaId: conversa.id, telefone: conversa.telefone }, texto);
-      if (r.resposta) await enviarNaConversa(conversa.id, r.resposta, "BOT", { entrevistaPiloto: true });
+      if (r.resposta) await responder(r.resposta, { entrevistaPiloto: true });
       return; // Não existe fallback para modelo ou ferramentas operacionais no piloto.
     }
     if (!modoAtendimento) return encaminhar();
@@ -123,15 +153,15 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
     if (modoAtendimento || testeEquipe) return;
     const entrevista = await processarBotEntrevista({ conversaId: conversa.id, telefone: conversa.telefone }, e.texto);
     if (entrevista.tratado) {
-      if (entrevista.resposta && entrevistaAtiva) await enviarNaConversa(conversa.id, entrevista.resposta, "BOT");
+      if (entrevista.resposta && entrevistaAtiva) await responder(entrevista.resposta);
       return;
     }
   }
   const cfg = cfgEntrevista ?? await configuracao();
   if (!cfg.botAtivo && !testeIndividual) return encaminhar();
   if (conversa.estado === "HUMANO") return;
-  if (await tratarRespostaRoleta(conversa, roleta, e.midia ? null : e.texto, aindaComBot, encaminhar)) return;
-  if (!testeEquipe && !optOut && e.texto && !e.midia && !sinal.aborted) {
+  if (await tratarRespostaRoleta(conversa, roleta, e.midia ? null : e.texto, aindaComBot, encaminhar, respostaDirect)) return;
+  if (!respostaDirect && !testeEquipe && !optOut && e.texto && !e.midia && !sinal.aborted) {
     const campanha = await continuarCampanha(conversa, e.texto, aindaComBot);
     if (campanha === "equipe") return encaminhar("Conferir a resposta à campanha e continuar o atendimento.");
     if (campanha) return;
@@ -140,11 +170,11 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
 
   // "PARAR": desliga as mensagens automaticas na hora, sem passar pelo modelo.
   if (optOut) {
-    await enviarNaConversa(conversa.id, "Pronto! Não vou mais mandar lembretes nem novidades. Se precisar marcar, é só chamar aqui. 🙂", "BOT", { respostaAtendimento: true });
+    await responder("Pronto! Não vou mais mandar lembretes nem novidades. Se precisar marcar, é só chamar aqui. 🙂", { respostaAtendimento: true });
     return;
   }
 
-  if (conversa.conviteApp === "ENCERRADO" && conversa.clienteId && !e.midia && !sinal.aborted && await confirmarLembreteConvite(conversa.id, conversa.clienteId, texto, cfg.fuso)) return;
+  if (conversa.conviteApp === "ENCERRADO" && conversa.clienteId && !e.midia && !sinal.aborted && await confirmarLembreteConvite(conversa.id, conversa.clienteId, texto, cfg.fuso, respostaDirect)) return;
   const respondeuConvite = conversa.conviteApp === "AGUARDANDO" && !conversa.recusaAutomaticas && !sinal.aborted &&
     (await db.conversa.updateMany({
       where: { id: conversa.id, conviteApp: "AGUARDANDO", estado: "BOT", recusaAutomaticas: false, ultimaEntradaEm: conversa.ultimaEntradaEm },
@@ -154,49 +184,35 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
   const endereco = jornada ? enderecoDoConvite(jornada.token) : undefined;
   const contextoConvite = await contextoDaJornada(jornada, conversa.ultimaEntradaEm, texto, sinal);
   if (jornada && respondeuConvite) await db.jornadaConviteApp.update({ where: { conversaId: conversa.id }, data: { respostaEm: new Date(), proximaEm: null } });
-  const bolhasDiretas = respondeuConvite && !e.midia ? respostaAoConvite(texto, endereco) : null;
+  const bolhasDiretas = e.midia ? null : respondeuConvite
+    ? respostaAoConvite(texto, endereco) ?? respostaAoPedidoDeLinkDoApp(texto, endereco)
+    : respostaAoPedidoDeLinkDoApp(texto);
   const respostaDireta = bolhasDiretas?.join("\n\n");
   // A autorização de IA é independente do estado do piloto e do bot geral.
   if (!respostaDireta && !testeEquipe && process.env.WHATSAPP_ATENDIMENTO_IA_PAGA !== "true") {
-    await passarParaEquipe(conversa.id, "Atendimento encaminhado para a equipe; IA paga desativada.");
-    await enviarNaConversa(conversa.id, respondeuConvite ? "A equipe da Black vai continuar contigo por aqui." : `Opa! A equipe da Black vai te ajudar por aqui. Se quiser marcar, dá pra acessar ${urlSite()}/c/agendar. 🙂`, "BOT", { respostaAtendimento: true });
+    if (!await transferir("Atendimento encaminhado para a equipe; IA paga desativada.")) return;
+    await responder(respondeuConvite ? "A equipe da Black vai continuar contigo por aqui." : `Opa! A equipe da Black vai te ajudar por aqui. Se quiser marcar, dá pra acessar ${urlSite()}/c/agendar. 🙂`, { respostaAtendimento: true });
     return;
   }
 
-  let textoCliente = e.texto ?? "";
-  let imagem: ImagemBot | undefined;
-  if (e.midia) {
-    try {
-      const midia = await prepararMidia(e.midia, e.waId ?? e.telefone);
-      textoCliente = [textoCliente, midia.texto].filter(Boolean).join("\n");
-      imagem = midia.imagem;
-      if (e.wamid && e.midia.tipo === "audio") await db.mensagem.updateMany({
-        where: { conversaId: conversa.id, wamid: e.wamid, autor: "CLIENTE" },
-        data: { texto: registroSeguroEntrevista(textoCliente) },
-      });
-    } catch {
-      if (!await aindaComBot()) return;
-      await passarParaEquipe(conversa.id, "Mídia não interpretada com segurança. Conferir o original no WhatsApp; não repetir ações ou cobranças.");
-      await enviarNaConversa(conversa.id, "Não consegui interpretar esse arquivo com segurança. Pedi para a equipe conferir por aqui.", "BOT", { respostaAtendimento: true });
-      return;
-    }
-  }
-  if (!textoCliente) {
-    await passarParaEquipe(conversa.id, "Arquivo sem conteúdo disponível no sistema. Conferir no WhatsApp original.");
-    await enviarNaConversa(conversa.id, "Recebi um arquivo, mas não consegui abrir por aqui. A equipe vai conferir.", "BOT", { respostaAtendimento: true });
+  const { textoCliente, imagem, falhou, audioTranscrito } = await interpretarEntrada(e, conversa.id, carregarMidia);
+  const orientacao = await orientarMidiaIlegivel(conversa.id, e.wamid, textoCliente, falhou);
+  if (orientacao) {
+    if (!await aindaComBot() || (orientacao.nota && !await transferir(orientacao.nota))) return;
+    await responder(orientacao.mensagem, { respostaAtendimento: true });
     return;
   }
-  if (e.midia?.tipo === "audio" && pediuParar(textoCliente)) {
+  if (audioTranscrito && pediuParar(audioTranscrito)) {
     await db.$transaction(async (tx) => {
       await travarPreferencia(tx, conversa.telefone);
       await atualizarPreferencia(tx, conversa.telefone, false);
     });
-    await enviarNaConversa(conversa.id, "Pronto, desativei os lembretes e novidades para você.", "BOT", { respostaAtendimento: true });
+    await responder("Pronto, desativei os lembretes e novidades para você.", { respostaAtendimento: true });
     return;
   }
-  if ((await estadoAtual())?.estado !== "BOT") return;
+  if (!await aindaComBot()) return;
   if (e.midia?.tipo === "audio" && !testeEquipe && !sinal.aborted && await tratarRespostaRoleta(conversa,
-    await registrarEntradaJornadaRoleta(conversa, textoCliente, false), textoCliente, aindaComBot, encaminhar)) return;
+    await registrarEntradaJornadaRoleta(conversa, textoCliente, false), textoCliente, aindaComBot, encaminhar, respostaDirect)) return;
 
   const agora = Date.now();
   const sessaoValida =
@@ -213,12 +229,16 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
   const plano = sit?.assinatura.ofertaDezembro ? (ofertaDezembroEmHomologacao() ? "Dezembro Grátis (contrato de homologação; consulte as datas no app)" : "precisa ser conferido pela equipe") : sit
     ? `${sit.assinatura.plano.nome} (${sit.assinatura.status === "PENDENTE" ? "aguardando o primeiro pagamento" : sit.valida ? (sit.assinatura.status === "ATRASADA" ? "ativo, com mensalidade atrasada" : "ativo e em dia") : "suspenso por mensalidade atrasada"}${sit.assinatura.plano.descontoExtrasPct ? `; ${sit.assinatura.plano.descontoExtrasPct}% de desconto em avulsos e serviços fora do plano` : ""})`
     : null;
+  const retomada = respostaDireta ? { repetiu: false, contexto: "", assunto: "" } : await retomarContexto(conversa.id, e.wamid, !historico.length, agora);
+  const triagem = respostaDireta ? undefined : pedidoDePessoa(textoCliente, retomada.repetiu);
+  if (triagem === "transferir" && (!await aindaComBot() || !await transferirComResumo(conversa.id, "Cliente pediu atendimento humano.", textoCliente.slice(0, 350), transferencia))) return;
+  const respostaSemModelo = respostaDireta ?? (triagem === "perguntar" && !podeTentarResolver(retomada.assunto, false) ? PERGUNTA_DE_TRIAGEM : triagem === "transferir" ? "Pedi para a equipe continuar por aqui." : undefined);
   let resultado;
   try {
     const sistema = promptSistema(testeIndividual ? { ...cfg, agendaExternaAtiva: true } : cfg);
-    resultado = respostaDireta ? {
-      resposta: respostaDireta, ferramentas: [], recusado: false, passouParaHumano: false,
-      historico: [...historico, { role: "user" as const, content: textoCliente }, { role: "assistant" as const, content: respostaDireta }],
+    resultado = respostaSemModelo ? {
+      resposta: respostaSemModelo, ferramentas: [], recusado: false, passouParaHumano: triagem === "transferir",
+      historico: [...historico, { role: "user" as const, content: textoCliente }, { role: "assistant" as const, content: respostaSemModelo }],
     } : await executarTurno({
       sistema: testeIndividual
         ? sistema + "\nNo teste individual, resolva dúvidas com as ferramentas de consulta disponíveis. Pedidos de reserva, alteração de plano ou emissão de cobrança ficam com a equipe."
@@ -231,20 +251,19 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
         respondeuConviteApp: respondeuConvite,
         ...contextoConvite,
         avisos: await avisosRecentes(conversa.id, agora),
-      }),
+      }) + retomada.contexto + await contextoLeonelDivulgacao(conversa.clienteId, texto),
       texto: registroSeguroEntrevista(textoCliente),
       imagem,
       somenteConsulta: !!e.midia && e.midia.tipo !== "audio" && !e.texto?.trim(),
-      ferramentasPermitidas: testeIndividual ? FERRAMENTAS_TESTE_REATIVACAO : undefined,
+      ferramentasPermitidas: testeIndividual ? FERRAMENTAS_TESTE_REATIVACAO : FERRAMENTAS_ATENDIMENTO,
       podeContinuar: aindaComBot,
-      ctx: { conversaId: conversa.id, telefone: conversa.telefone, nomePerfil: conversa.nomePerfil, textoEntrada: e.texto, entradaId: e.wamid },
+      ctx: { conversaId: conversa.id, telefone: conversa.telefone, nomePerfil: conversa.nomePerfil, textoEntrada: e.texto, textoConfirmacaoReserva: audioTranscrito, entradaId: e.wamid, transferencia: { ...transferencia, agendaExternaAtiva: testeIndividual || cfg.agendaExternaAtiva, assuntoPendente: retomada.assunto } },
       modelo: opts.modelo,
     });
   } catch (err) {
     console.error("[bot] falha ao chamar o modelo:", err instanceof Error ? err.name : "Erro");
-    if (!await aindaComBot()) return;
-    await passarParaEquipe(conversa.id, "Bot indisponível. Conferir o pedido e o histórico antes de executar qualquer ação.");
-    await enviarNaConversa(conversa.id, "Opa! Tive um problema aqui. Já chamei alguém da equipe para te responder. 🙏", "BOT", { respostaAtendimento: true });
+    if (!await aindaComBot() || !await transferir("Bot indisponível. Conferir o pedido e o histórico antes de executar qualquer ação.")) return;
+    await responder("Opa! Tive um problema aqui. Já chamei alguém da equipe para te responder. 🙏", { respostaAtendimento: true });
     return;
   }
 
@@ -266,18 +285,18 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
   }
 
   if (resultado.recusado) {
-    await passarParaEquipe(conversa.id, "O modelo recusou responder essa mensagem.");
+    if (!await transferir("O modelo recusou responder essa mensagem.")) return;
     await db.conversa.update({ where: { id: conversa.id }, data: { sessao: (turnoPrivado ? [] : historicoSemImagens(resultado.historico)) as unknown as Prisma.InputJsonValue } });
-    await enviarNaConversa(conversa.id, "Vou pedir para alguém da equipe te responder, tudo bem? 🙂", "BOT", { respostaAtendimento: true });
+    await responder("Vou pedir para alguém da equipe te responder, tudo bem? 🙂", { respostaAtendimento: true });
     return;
   }
 
+  if (resultado.passouParaHumano && (await estadoAtual())?.estado === "BOT" && !await transferir("Confira o pedido e continue o atendimento.")) return;
   await db.conversa.update({
     where: { id: conversa.id },
     data: {
       sessao: sessaoDoTurno([]),
       sessaoInicioEm: historico.length ? conversa.sessaoInicioEm : new Date(),
-      ...(resultado.passouParaHumano ? { estado: "HUMANO" } : {}),
     },
   });
   const podeEnviar = async () => {
@@ -304,12 +323,12 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
   for (const bolha of bolhas) {
     if (!await podeEnviar()) return;
     // A espera fica local e cancelável; o provedor não recebe uma entrega atrasada irrevogável.
-    const provedor = provedorWhatsApp();
+    const provedor = respostaDirect ? "cloud" : provedorWhatsApp();
     const atraso = tempoDigitando(bolha);
     if (provedor === "evolution") void indicarDigitacaoEvolution(destino, atraso, sinal).catch(() => {});
     if (provedor !== "simulador" && !await esperarBolha(atraso, sinal)) return;
     if (!await podeEnviar()) return;
-    const envio = await enviarNaConversa(conversa.id, bolha, "BOT", { digitandoMs: 0, respostaAtendimento: true, ...(bolhasConvite ? { pararSeHumano: true } : {}) });
+    const envio = await responder(bolha, { digitandoMs: 0, respostaAtendimento: true, ...(bolhasConvite ? { pararSeHumano: true } : {}) });
     if (!envio.ok || (bolhasConvite && provedor !== "simulador" && !envio.wamid)) return;
     if (respondeuConvite && jornada && bolha === endereco) await db.jornadaConviteApp.updateMany({ where: { conversaId: conversa.id, parouEm: null }, data: {
       linkId: envio.mensagemId, proximaEm: new Date(Date.now() + 86_400_000),
@@ -317,33 +336,4 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
     enviadas.push(bolha);
     await db.conversa.update({ where: { id: conversa.id }, data: { sessao: sessaoDoTurno(enviadas) } });
   }
-}
-
-/** Mensagens automaticas (SISTEMA) desde a fala anterior do cliente: o lembrete que ele esta respondendo. */
-async function avisosRecentes(conversaId: string, agora: number) {
-  const recentes = await db.mensagem.findMany({
-    where: { conversaId, criadoEm: { gt: new Date(agora - 48 * 3_600_000) } },
-    orderBy: { criadoEm: "desc" },
-    take: 15,
-    select: { autor: true, texto: true, erro: true },
-  });
-  const avisos: string[] = [];
-  let passouAtual = false;
-  for (const m of recentes) {
-    if (!passouAtual) {
-      passouAtual = m.autor === "CLIENTE"; // a primeira mensagem do cliente e a que chegou agora
-      continue;
-    }
-    if (m.autor === "CLIENTE") break;
-    if (!m.erro && (m.autor === "SISTEMA" || (m.autor === "BOT" && (m.texto.startsWith(APRESENTACAO_REATIVACAO) || m.texto === AVISO_TROCA_APP)))) {
-      avisos.push(registroSeguroEntrevista(m.texto));
-    }
-  }
-  return avisos.slice(0, 3).reverse();
-}
-
-async function passarParaEquipe(conversaId: string, motivo: string) {
-  await db.conversa.update({ where: { id: conversaId }, data: { estado: "HUMANO" } });
-  await db.mensagem.create({ data: { conversaId, autor: "NOTA", texto: motivo } });
-  publicar({ tipo: "conversa", conversaId });
 }

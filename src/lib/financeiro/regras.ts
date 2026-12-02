@@ -2,6 +2,8 @@
  * Regras puras do financeiro: caixa, conciliacao, despesas, extrato e resumo do mes.
  */
 
+import { CATEGORIAS_CUSTO_DIGITAL } from "./custos-digitais-tipos";
+
 export const FORMAS_CONCILIACAO = ["PIX", "DEBITO", "CREDITO", "ONLINE"] as const;
 export type FormaConciliacao = (typeof FORMAS_CONCILIACAO)[number];
 
@@ -43,12 +45,14 @@ export function situacaoConciliacao(liquido: number, recebido: number | null) {
 
 export const CATEGORIAS_DESPESA = [
   "ALUGUEL", "ENERGIA", "AGUA", "INTERNET", "PRODUTOS", "BAR", "FORNECEDOR", "FOLHA", "COMISSAO", "MARKETING", "IMPOSTOS", "MANUTENCAO", "OUTROS",
+  ...CATEGORIAS_CUSTO_DIGITAL,
 ] as const;
 export type CategoriaDespesa = (typeof CATEGORIAS_DESPESA)[number];
 
 export const ROTULO_CATEGORIA: Record<string, string> = {
   ALUGUEL: "Aluguel", ENERGIA: "Energia", AGUA: "Água", INTERNET: "Internet", PRODUTOS: "Produtos", BAR: "Bar", FORNECEDOR: "Fornecedor",
   FOLHA: "Folha", COMISSAO: "Comissão", MARKETING: "Marketing", IMPOSTOS: "Impostos", MANUTENCAO: "Manutenção", OUTROS: "Outros",
+  META_MENSAGENS: "Mensagens da Meta", APIS: "APIs e serviços digitais",
 };
 
 export const FORMAS_DESPESA = ["DINHEIRO_CAIXA", "PIX", "TRANSFERENCIA", "BOLETO", "CARTAO"] as const;

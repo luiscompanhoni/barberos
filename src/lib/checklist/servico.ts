@@ -14,6 +14,7 @@ import { ErroNegocio, naoEncontrado } from "@/lib/erros";
 import { normalizarTelefone } from "@/lib/telefone";
 import { notificarCliente } from "@/lib/whatsapp/conversas";
 import { equipeVerificadaPeloWhatsApp } from "@/lib/whatsapp/equipe-verificada";
+import { CAMPANHA_CHECKLIST_DEZEMBRO, lerRetornoChecklist } from "./dezembro-regras";
 import { quarentenaRestauracao } from "@/lib/recuperacao/quarentena";
 import { recursoPiloto } from "@/lib/whatsapp/piloto-regras";
 import { testeEquipeAtivo } from "@/lib/whatsapp/teste-equipe";
@@ -84,7 +85,7 @@ export async function painelDoDia(data: string) {
     itens: p.itens.map((i) => ({
       id: i.id, titulo: i.titulo, horario: i.horario, feito: i.feito, feitoEm: i.feitoEm, feitoPor: i.feitoPor,
       pontos: i.pontos, avaliacao: i.avaliacao, avaliadoPor: i.avaliadoPor, motivoRe: i.motivoRe,
-      fotos: i._count.fotos,
+      fotos: i._count.fotos, dezembro: i.campanha === CAMPANHA_CHECKLIST_DEZEMBRO, retorno: lerRetornoChecklist(i.retornoEquipe),
     })),
   }));
 }
@@ -106,7 +107,9 @@ async function marcar(itemId: string, feito: boolean, por: string, pessoaId?: st
     const limpa = (item.avaliacao === "VALIDADO" && !feito) || (item.avaliacao === "RE" && feito);
     await tx.checklistItem.update({
       where: { id: itemId },
-      data: { feito, feitoEm: feito ? new Date() : null, feitoPor: feito ? por : null, ...(limpa ? { avaliacao: null, avaliadoEm: null, avaliadoPor: null, motivoRe: null } : {}) },
+      data: { feito, feitoEm: feito ? new Date() : null, feitoPor: feito ? por : null,
+        ...(feito && item.retornoEquipe ? { retornoEquipe: Prisma.DbNull } : {}),
+        ...(limpa ? { avaliacao: null, avaliadoEm: null, avaliadoPor: null, motivoRe: null } : {}) },
     });
   });
 }
@@ -124,7 +127,8 @@ export async function listaPublica(token: string) {
   const itens = await db.checklistItem.findMany({ where: { pessoaId: p.id, data: dataDb(hoje) }, orderBy: [{ horario: "asc" }, { ordem: "asc" }], include: { _count: { select: { fotos: true } } } });
   return {
     nome: p.nome, funcao: p.funcao, data: hoje, barbearia: cfg.nomeBarbearia, pontos: await resumoPontos(p.id),
-    itens: itens.map((i) => ({ id: i.id, titulo: i.titulo, horario: i.horario, feito: i.feito, pontos: i.pontos, avaliacao: i.avaliacao, motivoRe: i.motivoRe, fotos: i._count.fotos })),
+    itens: itens.map((i) => ({ id: i.id, titulo: i.titulo, horario: i.horario, feito: i.feito, pontos: i.pontos, avaliacao: i.avaliacao,
+      motivoRe: i.motivoRe, fotos: i._count.fotos, dezembro: i.campanha === CAMPANHA_CHECKLIST_DEZEMBRO, retorno: lerRetornoChecklist(i.retornoEquipe) })),
   };
 }
 

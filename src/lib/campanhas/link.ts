@@ -5,9 +5,12 @@
 import { configuracao } from "@/lib/agenda/carregar";
 import { situacaoDoCliente } from "@/lib/assinaturas/servico";
 import { db } from "@/lib/db";
+import { fatiasComPesos, premiosDaDivulgacao } from "@/lib/jogos/assinatura-divulgacao";
 import { noAr, paraCliente, premiosExibiveis } from "@/lib/jogos/motor";
-import { CAMPANHA_TESTE_FRIO, ehTokenTesteFrio, permiteRoletaTeste, PREFIXO_TESTE_FRIO } from "@/lib/convites/link";
-import { multiplicador } from "@/lib/jogos/regras";
+import { multiplicador, TOTAL_BPS } from "@/lib/jogos/regras";
+import { fatiasDoJogo } from "@/lib/jogos/resultado-sorteio";
+import { campanhaDaRoletaDosFrios, mesmoJogoDaDivulgacao } from "@/lib/jogos/roleta-convite";
+import { CAMPANHA_TESTE_FRIO, ehJornadaComRoleta, idReenvioTesteFrio, permiteRoletaTeste, PREFIXO_TESTE_FRIO } from "@/lib/convites/link";
 import { envioComLinkLiberado, inicioDaValidadeDoLink } from "./link-acesso";
 
 const DIA = 86_400_000;
@@ -33,17 +36,25 @@ export async function landingDaCampanha(token: string) {
   if (!j) return { ...base, jogo: null };
 
   const sit = await situacaoDoCliente(envio.cliente.id);
-  const premios = await premiosExibiveis(j.premios);
+  const comuns = await premiosExibiveis(j.premios);
+  const roletaBlack = j.tipo === "ROLETA" && (ehJornadaComRoleta(token) || campanhaDaRoletaDosFrios(envio.campanhaId));
+  const usaPremiosDaDivulgacao = await mesmoJogoDaDivulgacao(db, envio.campanhaId, j.id);
+  const premios = usaPremiosDaDivulgacao ? await premiosDaDivulgacao(db, j.id, comuns) : comuns;
+  const fatias = j.tipo !== "ROLETA" ? [] : usaPremiosDaDivulgacao
+    ? fatiasComPesos(fatiasDoJogo(premios, false, 100), premios)
+    : comuns.map((p) => ({ id: p.id, rotulo: p.rotulo, cor: p.cor, icone: p.icone, tipo: p.tipo, raridade: p.raridade }));
+  const totalDePesos = premios.reduce((total, p) => total + p.chanceBps, 0);
   const vencido = +inicioDaValidadeDoLink(envio) + j.validadeDias * DIA < Date.now();
   return {
     ...base,
     jogo: {
-      id: j.id, tipo: j.tipo, nome: j.nome, raridade: j.raridade, premiosPorJogada: j.premiosPorJogada,
+      id: j.id, tipo: j.tipo, nome: roletaBlack ? "Roleta Black" : j.nome, roletaBlack, raridade: j.raridade, premiosPorJogada: j.premiosPorJogada,
       ativo: noAr(j) || testeFrio,
       vencido: !envio.jogada && vencido,
       multiplicador: multiplicador(!!sit?.valida, j.bonusAssinantePct),
-      fatias: j.tipo === "ROLETA" ? premios.map((p) => ({ id: p.id, rotulo: p.rotulo, cor: p.cor, icone: p.icone, tipo: p.tipo, raridade: p.raridade })) : [],
-      vitrine: premios.filter((p) => p.tipo !== "NADA").map((p) => ({ id: p.id, rotulo: p.rotulo, tipo: p.tipo, raridade: p.raridade, icone: p.icone, cor: p.cor, chanceBps: p.chanceBps })),
+      fatias,
+      vitrine: premios.filter((p) => p.tipo !== "NADA").map((p) => ({ id: p.id, rotulo: p.rotulo, tipo: p.tipo, raridade: p.raridade, icone: p.icone, cor: p.cor,
+        chanceBps: usaPremiosDaDivulgacao ? p.chanceBps * TOTAL_BPS / totalDePesos : p.chanceBps })),
       // Ja jogou: a pagina mostra o que saiu (abrir o link de novo nao joga outra vez).
       jogada: envio.jogada ? paraCliente(envio.jogada) : null,
     },
@@ -53,11 +64,12 @@ export type Landing = NonNullable<Awaited<ReturnType<typeof landingDaCampanha>>>
 
 /** O provedor busca o cartão do link enquanto o envio individual ainda está reservado. */
 export async function roletaComEnvioReservado(token: string) {
-  if (token.startsWith(PREFIXO_TESTE_FRIO) && !ehTokenTesteFrio(token)) return false;
+  const reenvioId = idReenvioTesteFrio(token);
+  if (token.startsWith(PREFIXO_TESTE_FRIO) && !reenvioId) return false;
   return !!await db.campanhaEnvio.findFirst({ where: { token, lote: 0, status: "PULADO", erro: null, mensagemId: null,
     liberadoEm: { gte: new Date(Date.now() - 2 * 60_000) },
-    campanha: ehTokenTesteFrio(token)
-      ? { id: CAMPANHA_TESTE_FRIO, status: "PAUSADA", jogo: { tipo: "ROLETA" } }
+    campanha: reenvioId
+      ? { id: { in: [CAMPANHA_TESTE_FRIO, reenvioId] }, status: "PAUSADA", jogo: { tipo: "ROLETA" } }
       : { jogo: { tipo: "ROLETA", ativo: true } } },
   select: { id: true } });
 }

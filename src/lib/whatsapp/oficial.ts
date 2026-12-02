@@ -2,6 +2,8 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { auditar } from "@/lib/auditoria";
 import { db } from "@/lib/db";
 import { ErroNegocio } from "@/lib/erros";
+import { configuracaoWhatsAppDirect } from "./direct";
+import { telefoneCanonico } from "./webhook";
 
 /**
  * Conexao com a API oficial pelo cadastro incorporado da Meta (coexistencia: o numero
@@ -71,14 +73,19 @@ export async function conectarOficial(p: { code: string; wabaId: string; phoneNu
     throw new ErroNegocio(`A Meta recusou o código do cadastro (${(e as Error).message}). Refaça a conexão.`, 502);
   }
   // O evento da coexistência pode vir só com a WABA: o número sai da lista dela.
-  type Tel = { id: string; display_phone_number?: string; is_on_biz_app?: boolean };
-  const campos = "id,display_phone_number,is_on_biz_app,platform_type";
+  type Tel = { id: string; display_phone_number?: string; is_on_biz_app?: boolean; status?: string };
+  const campos = "id,display_phone_number,is_on_biz_app,platform_type,status";
   const tel = await (p.phoneNumberId
     ? meta<Tel>(graph(`${p.phoneNumberId}?fields=${campos}`), { token })
     : meta<{ data?: Tel[] }>(graph(`${p.wabaId}/phone_numbers?fields=${campos}`), { token }).then((r) => r.data?.find((t) => t.is_on_biz_app) ?? r.data?.[0])
   ).catch((e) => { throw new ErroNegocio(`Não consegui ler o número na Meta (${(e as Error).message}).`, 502); });
-  // Só a coexistência está implementada: número novo precisaria de registro com PIN.
-  if (!tel?.is_on_biz_app) throw new ErroNegocio("Esse número não está no app WhatsApp Business. Escolha conectar o WhatsApp Business existente.", 409);
+  const direct = configuracaoWhatsAppDirect();
+  if (tel && direct?.phoneId === tel.id) {
+    if (direct.wabaId !== p.wabaId) throw new ErroNegocio("A conta selecionada não corresponde à linha oficial do Leonel.", 409);
+    if (tel.status !== "CONNECTED") throw new ErroNegocio("A Meta não confirmou que a linha oficial do Leonel está conectada. Confira o status no painel.", 409);
+    return { numero: tel.display_phone_number ? telefoneCanonico(tel.display_phone_number) : null, sincronizacaoErro: null, jaConectado: true };
+  }
+  if (!tel?.is_on_biz_app) throw new ErroNegocio("A opção de manter o celular exige um número em uso no app WhatsApp Business. Escolha esse número na Meta.", 409);
   const phoneNumberId = tel.id;
   await meta(graph(`${p.wabaId}/subscribed_apps`), { token, corpo: {} })
     .catch((e) => { throw new ErroNegocio(`Não consegui assinar os avisos da conta (${(e as Error).message}).`, 502); });
@@ -101,7 +108,7 @@ export async function conectarOficial(p: { code: string; wabaId: string; phoneNu
   const sincronizacaoErro = erros.join("; ").slice(0, 500) || null;
   if (sincronizacaoErro) console.error("[whatsapp] sincronização da coexistência falhou:", sincronizacaoErro);
   await db.whatsAppOficial.update({ where: { id: 1 }, data: { sincronizacaoEm: new Date(), sincronizacaoErro } });
-  return { numero, sincronizacaoErro };
+  return { numero, sincronizacaoErro, jaConectado: false };
 }
 
 /** A Meta avisou (account_update) que o numero saiu da API: para de usar o token. */

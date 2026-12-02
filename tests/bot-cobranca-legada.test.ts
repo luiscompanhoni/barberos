@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { dividirEmBolhas } from "@/lib/bot/bolhas";
 import { ABERTURA_SOBRE_PLANO, CONHECIMENTO_ATENDIMENTO } from "@/lib/bot/conhecimento-atendimento";
+import { promptSistema } from "@/lib/bot/prompt";
 
 const m = vi.hoisted(() => ({
   cliente: vi.fn(),
@@ -33,6 +34,16 @@ beforeEach(() => {
 });
 
 describe("Leonel e mensalidades do CashBarber", () => {
+  it("orienta uma resposta direta quando a consulta encontra plano ativo sem fatura aberta", () => {
+    const prompt = promptSistema({
+      nomeBarbearia: "Black", endereco: null, antecedenciaMinimaMin: 60,
+      janelaAgendamentoDias: 30, prazoCancelamentoMin: 120,
+    });
+    expect(prompt).toContain("Se houver encerramento agendado, informe a data.");
+    expect(prompt).toContain("quando a ferramenta indicar conferência");
+    expect(prompt).not.toContain("se faltar link, houver divergência ou código expirado, equipe confere");
+  });
+
   it("orienta dois balões e espera a resposta na abertura sobre plano", () => {
     const modelo = ABERTURA_SOBRE_PLANO.replace("{nome}", "Cliente");
     expect(dividirEmBolhas(modelo)).toEqual([
@@ -82,5 +93,33 @@ describe("Leonel e mensalidades do CashBarber", () => {
     expect(JSON.parse(resposta.texto)).toMatchObject({ cobranca_aberta_encontrada: false, forma_atual: "CARTAO",
       link_area_do_plano: expect.stringContaining("/c/planos") });
     expect(m.link).not.toHaveBeenCalled();
+  });
+
+  it("fala sobre o encerramento agendado quando o plano segue ativo e está sem fatura aberta", async () => {
+    const fim = new Date("2099-12-18");
+    m.situacao.mockResolvedValue({
+      assinatura: { ...assinatura, gatewayId: "sub_321", status: "ATIVA", encerraEm: fim, proximoVencimento: fim },
+      cobrancaEmAberto: null, valida: true, pausada: false,
+    });
+    const resposta = await executarAssinatura("link_pagamento_assinatura", {}, ctx);
+    expect(resposta.erro).toBeUndefined();
+    expect(JSON.parse(resposta.texto)).toMatchObject({
+      cobranca_aberta_encontrada: false, encerramento_agendado_em: "18/12/2099",
+    });
+    expect(JSON.parse(resposta.texto)).not.toHaveProperty("link");
+    expect(JSON.parse((await executarAssinatura("minha_assinatura", {}, ctx)).texto)).toMatchObject({
+      proxima_mensalidade: null, proxima_mensalidade_iso: null, encerramento_agendado_em: "18/12/2099",
+    });
+    expect(m.link).not.toHaveBeenCalled();
+  });
+
+  it("mantém a conferência quando há fatura sem link confirmado", async () => {
+    m.situacao.mockResolvedValue({
+      assinatura: { ...assinatura, gatewayId: "sub_321", status: "ATIVA", encerraEm: new Date("2099-12-18") },
+      cobrancaEmAberto, valida: true, pausada: false,
+    });
+    const resposta = await executarAssinatura("link_pagamento_assinatura", {}, ctx);
+    expect(resposta.erro).toBe(true);
+    expect(JSON.parse(resposta.texto)).toMatchObject({ em_conferencia: true });
   });
 });

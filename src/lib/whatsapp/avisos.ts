@@ -15,14 +15,14 @@ function quando(inicio: Date, fuso: string) {
  * Avisa o cliente quando a equipe mexe no horario dele. Nao bloqueia a acao e
  * so avisa atendimentos futuros.
  */
-export async function avisarMudanca(agendamentoId: string, motivo: Motivo) {
+export async function avisarMudanca(agendamentoId: string, motivo: Motivo, clienteEsperado?: string) {
   try {
     const cfg = await configuracao();
     const ag = await db.agendamento.findUnique({
       where: { id: agendamentoId },
       include: { cliente: true, barbeiro: { select: { nome: true } }, servico: { select: { nome: true } } },
     });
-    if (!ag || ag.inicio.getTime() < Date.now()) return;
+    if (!ag || (clienteEsperado && ag.clienteId !== clienteEsperado) || ag.inicio.getTime() < Date.now()) return;
     const nome = ag.cliente.nome.split(" ")[0];
     const texto =
       motivo === "cancelado"

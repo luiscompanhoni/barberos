@@ -102,6 +102,12 @@ webhooks / rotinas ─────────┘
 
 ## Solicitações de horário e serviços em grupo
 
+- O cadastro do serviço por profissional pode guardar uma duração avulsa e outra pelo plano. A duração
+  pelo plano só vale quando o serviço está coberto naquele horário. A consulta de vagas e a confirmação
+  usam a mesma regra. Horários reservados guardam o início e o fim decididos na marcação.
+  No app do cliente, para um corte individual cotado em 30 ou 40 minutos, cada janela livre ganha sua própria
+  sequência. Os horários avançam pela duração cotada e pelo intervalo entre clientes, respeitando reservas,
+  bloqueios e antecedência. A grade geral continua aplicável a outros serviços e aos combos.
 - O barbeiro solicita alteração de semana padrão, folga integral ou bloqueio de parte do dia. Existe no máximo
   uma solicitação pendente por profissional; a aprovação ou recusa cabe a dono/gerente com a permissão
   `bloquear_agenda`. A decisão e a proposta ficam auditadas. A semana proposta é comparada com o estado
@@ -203,6 +209,9 @@ validar novamente backup/restauração de produção e revisão instalada; o ens
 - **Prêmio decidido no servidor:** o motor (`src/lib/jogos/motor.ts`) trava o cliente, gasta a ficha, sorteia com
   `node:crypto` respeitando estoque e limite do mês e grava jogada + prêmios antes de responder; a tela só anima.
   Chances em centésimos de % (`chanceBps`, 10 000 = 100%).
+  A roleta dos convites frios e o teste individual usam a mesma regra da divulgação quando apontam para o mesmo jogo.
+  A vitrine e o sorteio incluem o vale de um mês de assinatura com 0,01% se o plano estiver disponível.
+  O resgate desse vale exige atendimento vinculado e comparecimento. A divulgação pública tem liberação própria.
 - **Ids do CSV da Stone por hash:** a Stone não manda id; `idStone` é SHA-1 de data, horário, valor, saldos e tipo
   (24 hex). A tarifa da linha vira uma TAXA à parte.
 - **Regras de conciliação por nome** (`RegraConciliacao.padrao`, sem acento, caixa alta) valem para Celcash e Stone;
@@ -329,6 +338,10 @@ depois para a produção.
 
 ### Configurar integrações
 
+- **Stories:** `/c/stories` mede aberturas visíveis. Quando o cliente escolhe o acompanhamento, a jornada vincula
+  as telas permitidas à conta autenticada. A primeira abertura em modo instalado tem horário próprio e não cria
+  prêmios. O painel **Campanhas → Acompanhar link do Story** é restrito à gestão. Os registros expiram em até 30 dias.
+
 - **WhatsApp oficial:** app Business em developers.facebook.com com o produto WhatsApp e número exclusivo;
   `WHATSAPP_PROVIDER="cloud"`, `WHATSAPP_TOKEN` (token permanente de usuário do sistema), `WHATSAPP_PHONE_NUMBER_ID`,
   `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`; webhook `<PAINEL_URL>/api/whatsapp/webhook` com o campo `messages`.
@@ -339,12 +352,21 @@ depois para a produção.
   Veja a [operação do Leonel](../RELATORIO-LEONEL.md).
   A tela WhatsApp (dono) lista, cria e apaga modelos na WABA (`/api/whatsapp/modelos`, auditado); com token no `.env`
   ela precisa de `WHATSAPP_WABA_ID`, e com a conexão pelo painel usa a WABA gravada.
+  A linha Direct de atendimento do Leonel aparece em um cartão próprio com o status consultado na Meta. Seu webhook
+  e suas credenciais são independentes do cadastro incorporado e do provedor principal.
+- **Financeiro → Mensagens e APIs:** a gestão com acesso a lucro consulta o consumo mensal do WhatsApp oficial
+  pelas credenciais das contas vinculadas. O relatório de tokens e custos da organização Anthropic requer
+  `ANTHROPIC_ADMIN_KEY`. Sem ele, o painel mostra as contagens que o BarberOS registrou nas respostas da API,
+  a partir do início da coleta. O relatório usa a moeda do provedor. Faturas lançadas em Despesas aparecem
+  em reais pelo mês de vencimento.
 - **WhatsApp oficial com o número no celular (coexistência):** o app da Meta precisa ser Provedor de Tecnologia
   (verificação da empresa + análise do app). Com `WHATSAPP_APP_ID`, `WHATSAPP_ES_CONFIG_ID` (configuração
   "Cadastro incorporado do WhatsApp" do Login do Facebook para Empresas, domínio do painel nos domínios permitidos) e
   `WHATSAPP_APP_SECRET`, a tela WhatsApp (dono) mostra "Conectar com o Facebook". O servidor troca o código pelo token
   comercial, assina a WABA, grava em `whatsapp_oficial` (token cifrado com chave derivada do `SESSION_SECRET`) e pede
-  a cópia de contatos e histórico (a Meta só aceita uma vez, em até 24 h). `WHATSAPP_TOKEN`/`WHATSAPP_PHONE_NUMBER_ID`
+  a cópia de contatos e histórico (a Meta só aceita uma vez, em até 24 h). O painel prepara o SDK antes do clique
+  e só confirma o cadastro quando a Meta entrega o código e a identificação da conta, em qualquer ordem.
+  `WHATSAPP_TOKEN`/`WHATSAPP_PHONE_NUMBER_ID`
   no `.env` têm prioridade sobre essa linha. Assine no webhook também `smb_message_echoes` (o que a equipe manda pelo
   celular entra na conversa e passa ela para a equipe), `history` e `account_update` (desconexão). Conectar derruba os
   aparelhos vinculados, inclusive a Evolution: troque `WHATSAPP_PROVIDER` para `cloud` logo depois.
@@ -422,13 +444,18 @@ incompletos; com os CSVs, quem ficou de fora; com `--saida`, grava CSVs (fora da
 
 Uso e ativação: [guia da equipe](evolucao-equipe.md). As regras de recompra, mensagens de avaliação, prêmios e bônus exigem configuração.
 
+## Remoção de bloqueios na agenda
+
+A grade permite abrir um bloqueio e confirmar “Remover bloqueio”. Dono, gerente e recepção podem reabrir as agendas que administram; barbeiro somente a própria. A ação usa `bloquear_agenda` (liberada por padrão também para a recepção), preservando revogações explícitas por papel ou usuário. A remoção compartilha a trava da agenda, registra auditoria e publica atualização SSE. A interface recarrega a grade e mostra falhas sem indicar sucesso falso. Entrevistas exibidas como indisponibilidade não oferecem essa ação; não são bloqueios removíveis por esta rota. A regra de aprovação de novos bloqueios do barbeiro permanece inalterada.
+
 ## Aplicativo instalável e notificações
 
 - Manifestos públicos em `/manifest-cliente.webmanifest` e `/manifest-equipe.webmanifest`, com identidade e início próprios (`/c` e `/painel`). `public/sw.js` usa escopo `/`, sem cache de API, RSC ou HTML privado. Guarda apenas `/offline.html`. Ícones próprios em `public/pwa/`.
-- `src/lib/pwa/` trata instalação e inscrição por gesto, permissões do navegador e destinos internos permitidos. `src/components/notificacoes/` oferece central, sino, preferências e aparelhos.
+- `src/lib/pwa/` trata instalação e inscrição por gesto, permissões do navegador e destinos internos permitidos. `src/components/notificacoes/` oferece central, sino, preferências e aparelhos. `ConviteNotificacoes` aparece nas áreas autenticadas, verifica suporte, identidade, preferência e inscrição. No iOS exige instalação. O adiamento por sete dias é local, separado por usuário, e a permissão nativa só é solicitada no clique.
 - `src/lib/notificacoes/` separa geração, caixa, inscrições, configuração e envio por `web-push`. Rotas `/api/notificacoes/**` exigem sessão ativa; mutações também conferem origem. A caixa usa `private, no-store`. Respostas nunca incluem endpoints, chaves de inscrição ou VAPID privado.
 - Migração `20261028160000_app_notificacoes`: `NotificacaoPreferencia`, `Notificacao`, `PushInscricao`, `PushEntrega`. Evento único por usuário/chave; fila única por aviso/aparelho, criada na mesma transação. Recompra é opt-in independente de WhatsApp. Conta e categoria são revalidadas na leitura e no envio.
-- A rotina de automações gera até 50 usuários por rodada, ordenados pelo último processamento, e processa até 20 entregas. Geração e envio automático respeitam 8h–21h no fuso configurado. Fila persistente sobrevive ao reinício; uma reserva abandonada vira `INCERTO`. Atrasos por lote precisam ser acompanhados em bases grandes.
+- A rotina de automações gera até 50 usuários por rodada, ordenados pelo último processamento, e processa até 20 entregas. Geração e envio automático respeitam 8h–21h no fuso configurado, exceto lembretes próximos do atendimento (`LEMBRETE_PROXIMO`): estes seguem a antecedência configurada (90 minutos na Black) também antes das 8h. Avisos de véspera, avaliações, recompras e resumos continuam na janela comercial. A checagem a cada 5 minutos pode acrescentar até uma rodada de espera. Novos agendamentos da equipe têm tentativa imediata após o commit, via `after` nas rotas e chamada explícita no bot, sem restrição de horário comercial. Incluem o profissional e usuários ativos DONO/GERENTE, deduplicados. A leitura/envio revalida o papel ou vínculo com a agenda. O cron push roda antes das saídas por bloqueio/piloto do WhatsApp; quarentena bloqueia ambos. Fila persistente sobrevive ao reinício; uma reserva abandonada vira `INCERTO`. Atrasos por lote precisam ser acompanhados em bases grandes.
+- O push detalha somente lembretes e novas reservas, com serviço, data, horário e profissional; a equipe recebe também o nome do cliente. `texto-atual.ts` recarrega os dados antes do envio e não usa contatos, observações ou valores. Outros assuntos conservam payload genérico. O service worker valida tipo e limites do texto e mantém o destino interno permitido.
 - O envio reserva atomicamente cada entrega e revalida dispositivo, preferência e evento. HTTP 404/410 desativa inscrição; 429 permite espera e no máximo três tentativas. Timeout ou resposta ambígua não provocam reenvio automático. `ENVIADO` significa aceitação pelo provedor, sem comprovante de exibição/leitura. TTL máximo de 24 horas, limitado também pela validade do aviso.
 - Token aleatório de dispositivo fica em cookie HttpOnly; o banco guarda seu hash. Sair ou trocar de conta revoga somente aquele aparelho. VAPID diferente exige nova inscrição. A revogação não recupera um envio já aceito pelo provedor.
 - `PUSH_PROVIDER=desativado` é o padrão. `simulado` não usa transporte externo; homologação sempre força esse modo. `webpush` exige par VAPID válido e `VAPID_SUBJECT` de contato. `npm run push:chaves` gera `.env.push` privado, sem imprimir nem sobrescrever credenciais. Não há serviço pago adicional configurado.
@@ -520,3 +547,15 @@ somente as bolhas aceitas pelo provedor, sem presumir entrega ou leitura. A fila
 entrega já iniciada não é desfeita pela pausa. Simulador e confirmações determinísticas
 urgentes continuam imediatos. O assistente mantém sua identificação. A correção não
 ativa envios, IA paga ou teste interno; esses controles têm aprovação separada.
+
+### Triagem e retomada do atendimento
+
+O primeiro pedido genérico de atendente abre espaço para entender o assunto. Pedidos diretos ou repetidos seguem para a recepção. O backend confirma o turno vigente antes de mudar o estado da conversa. Uma consulta que encontra vaga, preço ou informação de plano continua no atendimento. A transferência depende de pedido direto ou de um impedimento que exija a equipe. Operações com efeito incerto entram em conferência. O Claude Opus começa cada conversa comum com o esforço e a cadência do atendimento original. Quando várias rodadas de consulta ainda deixam o pedido em aberto, o modelo recebe esforço adicional e pode usar o máximo em uma rodada. A fala transcrita do cliente confirma uma reserva apenas quando escolhe uma vaga já consultada e oferecida. Pedidos de serviço que chegam como resposta a uma campanha seguem pelo atendimento. Após devolução manual ou balões em sequência, o Leonel recebe trechos recentes limitados e sem dados de acesso. As mensagens anteriores informam o contexto. As confirmações continuam vinculadas às regras da operação atual.
+
+## Comandos internos do Leonel pelo WhatsApp
+
+O dono ativa o número cadastrado em **Configurações → Leonel para a equipe**. Para quem usa o painel, o vínculo requer a verificação do celular já oferecida pelo login por código. Para limpeza, usa a ficha ativa da diarista, ligada ao checklist. Os webhooks verificados identificam o remetente. O simulador fica no fluxo de cliente. A matriz fixa de permissões fica no backend de `src/lib/whatsapp/equipe/`. O mesmo número desativado volta ao fluxo de atendimento ao cliente. Para contas internas, a confirmação por código e a edição do cadastro passam a sincronizar o acesso; o webhook também reconhece cadastros legados verificados no primeiro contato. O desligamento manual tem precedência e a troca de número exige a confirmação do novo celular. Alterações de perfil ou de vínculo invalidam os comandos pendentes.
+
+Os comandos internos usam dados selecionados no backend e ficam fora do histórico geral de clientes. O assistente entende pedidos informais, inclusive indicadores do período e faturamento de um mês escrito pelo nome. O modelo de atendimento interpreta pedidos internos imprecisos usando uma lista fechada de consultas e formatos de preparação. A IA pode sugerir uma prévia de agenda, inclusive a partir de áudio autorizado. Só o backend valida permissões, seleciona dados e prepara ações. Pedidos de cliente, como saudações, agendamento pessoal e link do app, passam pelo atendimento habitual mesmo quando o remetente tem acesso de equipe. Somente pedidos internos seguem as permissões da equipe. O áudio é transcrito uma vez para identificar o pedido e seguir no fluxo correspondente. Se faltar uma informação, o Leonel guarda em memória apenas as mensagens necessárias para completar o pedido por até dez minutos. O contexto interno pertence ao acesso, perfil e sessão vigentes e não inclui respostas de consultas privadas. A equipe recebe a mesma pausa inicial de leitura do restante do atendimento. A recepção e a liderança podem pedir propostas de remarcação por voz ou texto. A transcrição usa o worker existente. Confirmações são sempre escritas e vinculadas ao número, à permissão ativa e a um código com prazo de dez minutos.
+
+A proposta sai uma vez, após conferir a vaga, a preferência do cliente e a janela do canal. O horário atual fica reservado. O aceite explícito tem até 24 horas, limitado aos horários envolvidos. O backend confere a vaga de novo e grava a mudança e a conclusão na mesma transação. Recusa, vencimento e falha geram aviso para quem pediu. A auditoria registra as etapas, a mensagem enviada e a resposta.

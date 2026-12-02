@@ -8,6 +8,7 @@ import { corpo } from "@/lib/validacao";
 import { provedorWhatsApp } from "@/lib/whatsapp/canal";
 import { conectarEvolution, desconectarEvolution, estadoEvolution } from "@/lib/whatsapp/evolution";
 import { estadoOficial } from "@/lib/whatsapp/oficial";
+import { estadoWhatsAppDirect } from "@/lib/whatsapp/direct";
 
 export const dynamic = "force-dynamic";
 
@@ -17,14 +18,18 @@ export const GET = rota(async () => {
   const modo = provedorWhatsApp();
   const appId = process.env.WHATSAPP_APP_ID;
   const configId = process.env.WHATSAPP_ES_CONFIG_ID;
+  const [estado, oficial, oficialAtendimento] = await Promise.all([
+    modo === "evolution" ? estadoEvolution() : null, estadoOficial(), estadoWhatsAppDirect(),
+  ]);
   return NextResponse.json({
     modo,
-    estado: modo === "evolution" ? await estadoEvolution() : null,
+    estado,
     numeroOficial: modo === "cloud" ? (process.env.WHATSAPP_NUMERO_PUBLICO || null) : null,
     temChaveBot: !!process.env.ANTHROPIC_API_KEY || !!process.env.ANTHROPIC_AUTH_TOKEN,
     // Ids públicos do cadastro incorporado (o SDK da Meta precisa deles no navegador).
     cadastro: appId && configId ? { appId, configId, versao: process.env.WHATSAPP_API_VERSION ?? "v23.0" } : null,
-    oficial: await estadoOficial(),
+    oficial,
+    oficialAtendimento,
   });
 });
 

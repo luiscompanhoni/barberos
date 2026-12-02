@@ -7,16 +7,20 @@ import { CATEGORIAS, notaPublica, resumirNotas, type TotaisCategorias } from "./
 export async function publicarLotes(tx: Prisma.TransactionClient, barbeiroId: string) {
   const [respostas, anterior] = await Promise.all([
     tx.avaliacaoCliente.findMany({ where: { convite: { barbeiroId } }, orderBy: [{ criadoEm: "asc" }, { id: "asc" }],
-      select: { id: true, criadoEm: true, publicada: true, nota: true, corte: true, atendimento: true, ambiente: true, pontualidade: true } }),
-    tx.avaliacaoResumo.findUnique({ where: { barbeiroId }, select: { periodos: true } }),
+      select: { id: true, criadoEm: true, publicada: true, lotePublicacao: true, nota: true,
+        corte: true, atendimento: true, ambiente: true, pontualidade: true, convite: { select: { clienteId: true } } } }),
+    tx.avaliacaoResumo.findUnique({ where: { barbeiroId }, select: { periodos: true, quantidade: true } }),
   ]);
-  const plano = planejarLotes(respostas.map(r => ({ ...r, criadaEm: r.criadoEm })), anterior?.periodos ?? {});
+  const plano = planejarLotes(respostas.map(r => ({ ...r, clienteId: r.convite.clienteId, criadaEm: r.criadoEm })), anterior?.periodos ?? {});
   if (!plano) return;
   const totais = resumirNotas(plano.publicadas), periodos = plano.periodos;
   await tx.avaliacaoResumo.upsert({ where: { barbeiroId },
     create: { barbeiroId, ...totais, periodos }, update: { ...totais, periodos },
   });
-  const publicacao = await tx.avaliacaoCliente.updateMany({ where: { id: { in: plano.ids }, publicada: false }, data: { publicada: true } });
+  const publicacao = await tx.avaliacaoCliente.updateMany({
+    where: { id: { in: plano.ids }, publicada: false },
+    data: { publicada: true, lotePublicacao: (anterior?.quantidade ?? 0) + 1 },
+  });
   if (publicacao.count !== plano.ids.length) throw new Error("O lote de avaliações mudou durante a publicação.");
 }
 

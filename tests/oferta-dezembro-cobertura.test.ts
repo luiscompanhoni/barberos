@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({ situacao: vi.fn(), usos: vi.fn() }));
 vi.mock("@/lib/assinaturas/servico", () => ({ situacaoDoCliente: m.situacao }));
-vi.mock("@/lib/db", () => ({ db: { agendamento: { findMany: m.usos } } }));
+vi.mock("@/lib/db", () => ({ db: { agendamento: { findMany: m.usos }, configuracao: { findUnique: async () => null } } }));
 
 import { precificar } from "@/lib/assinaturas/agenda";
 

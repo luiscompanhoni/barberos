@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AutomacoesTela } from "@/components/AutomacoesTela";
+import { AcessosWhatsAppEquipe } from "@/components/conta/AcessosWhatsAppEquipe";
 import { AcessosTela } from "@/components/conta/AcessosTela";
 import { ConfiguracaoTela } from "@/components/ConfiguracaoTela";
 import { EquipeTela } from "@/components/EquipeTela";
@@ -20,6 +21,7 @@ export default async function Equipe() {
       <ConfiguracaoTela />
       <AutomacoesTela />
       {s.papel === "DONO" && <AcessosTela />}
+      {s.papel === "DONO" && <AcessosWhatsAppEquipe />}
       {s.papel === "DONO" && <PermissoesTela />}
       {s.papel === "DONO" && <BackupsTela />}
       <EquipeTela />

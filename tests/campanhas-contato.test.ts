@@ -102,6 +102,15 @@ describe("campanha reavalia o contato antes de despachar", () => {
     expect(m.preferencia).toHaveBeenCalledTimes(2);
     expect(m.enviar).not.toHaveBeenCalled();
   });
+  it("volta ao atendimento quando um cliente pede horário depois da campanha", async () => {
+    const atual = { ...envio, cliente, campanha, status: "ENVIADO", mensagemId: "abertura", ofertaTexto: "Oferta: /c/r/teste", respostaEm: null };
+    m.ultimaSaida.mockResolvedValue({ id: "abertura" });
+    m.recente.mockResolvedValue(envio);
+    m.envioAtual.mockResolvedValue(atual);
+    expect(await continuarCampanha(conversa, "Quero marcar um horário pra sexta", async () => true)).toBe(false);
+    expect(m.reservar).toHaveBeenCalledWith(expect.objectContaining({ data: { respostaEm: agora } }));
+    expect(m.enviar).not.toHaveBeenCalled();
+  });
   it("não repete envio se outra rodada já reservou a mesma linha", async () => {
     m.reservar.mockResolvedValue({ count: 0 });
     expect(await processarCampanhas()).toBe(0); expect(m.enviar).not.toHaveBeenCalled();

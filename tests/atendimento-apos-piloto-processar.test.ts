@@ -5,7 +5,9 @@ vi.mock("@/lib/bot/agente", () => ({ executarTurno: m.modelo }));
 vi.mock("@/lib/agenda/carregar", () => ({ configuracao: m.cfg }));
 vi.mock("@/lib/whatsapp/piloto", () => ({ estadoPiloto: m.piloto }));
 vi.mock("@/lib/eventos", () => ({ publicar: vi.fn() }));
-vi.mock("@/lib/db", () => ({ db: { entrevistaRecrutamento: { findUnique: m.sessao }, conversa: { update: m.update }, mensagem: { create: m.nota } } }));
+vi.mock("@/lib/db", () => ({ db: { entrevistaRecrutamento: { findUnique: m.sessao }, conversa: { update: m.update }, mensagem: { create: m.nota },
+  $transaction: (fn: (tx: object) => unknown) => fn({ conversa: { updateMany: m.update }, mensagem: { create: m.nota } }),
+} }));
 vi.mock("@/lib/bot/entrevistas", () => ({ processarBotEntrevista: m.entrevista, registroSeguroEntrevista: (s: string) => s, contemConviteEntrevista: (s: string) => s === "ENTREVISTA", comandoReservadoEntrevista: () => false }));
 import { receberMensagem } from "@/lib/bot/processar";
 
@@ -20,7 +22,7 @@ beforeEach(() => {
   vi.stubEnv("RECRUTAMENTO_ENTREVISTAS_WHATSAPP_ATIVO", "true");
   m.piloto.mockResolvedValue({ ativo: false, telefone, expiraEm: new Date(0), enviados: 0, versao: 2 });
   m.entrada.mockResolvedValue({ id: "conversa", telefone, estado: "BOT" });
-  m.cfg.mockResolvedValue({ botAtivo: true }); m.sessao.mockResolvedValue(null);
+  m.cfg.mockResolvedValue({ botAtivo: true }); m.sessao.mockResolvedValue(null); m.update.mockResolvedValue({ count: 1 });
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -43,7 +45,7 @@ describe("atendimento sem IA paga após piloto", () => {
   });
   it("encaminha à equipe com resposta de acolhimento sem chamar modelo ou entrevista", async () => {
     await receberMensagem({ telefone, texto: "oi" });
-    expect(m.update).toHaveBeenCalledWith({ where: { id: "conversa" }, data: { estado: "HUMANO" } });
+    expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: "conversa", estado: "BOT" }), data: { estado: "HUMANO" } }));
     expect(m.enviar).toHaveBeenCalledWith("conversa", expect.stringContaining("equipe da Black"), "BOT", { respostaAtendimento: true });
     expect(m.modelo).not.toHaveBeenCalled(); expect(m.entrevista).not.toHaveBeenCalled();
   });
@@ -68,7 +70,7 @@ describe("atendimento sem IA paga após piloto", () => {
     m.piloto.mockResolvedValue(null);
     await receberMensagem({ telefone, texto: "oi" });
     expect(m.modelo).not.toHaveBeenCalled();
-    expect(m.update).toHaveBeenCalledWith({ where: { id: "conversa" }, data: { estado: "HUMANO" } });
+    expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: "conversa", estado: "BOT" }), data: { estado: "HUMANO" } }));
     expect(m.enviar).toHaveBeenCalledWith("conversa", expect.stringContaining("equipe da Black"), "BOT", { respostaAtendimento: true });
   });
   it.each(["oi", "PARAR", null])("não envia resposta a %s sem ativação explícita do atendimento", async (texto) => {

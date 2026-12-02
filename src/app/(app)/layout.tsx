@@ -1,3 +1,4 @@
+import { AvisosAgenda } from "@/components/notificacoes/AvisosAgenda";
 import { habilitado as estudioHabilitado } from "@/lib/estudio/http";
 import { redirect } from "next/navigation";
 import { AcessoProvider } from "@/components/AcessoContexto";
@@ -12,6 +13,7 @@ import { contarPendentes } from "@/lib/estornos/servico";
 import { TopoWorkspace } from "@/components/navegacao/TopoWorkspace";
 import { RegistroApp } from "@/components/notificacoes/RegistroApp";
 import { AberturaBlack } from "@/components/visual/AberturaBlack";
+import { apareceNoMenuCampeonato } from "@/lib/campeonato/menu";
 import { ofertaDezembroEmHomologacao } from "@/lib/oferta-dezembro/config";
 
 export async function generateMetadata() {
@@ -88,6 +90,7 @@ export default async function LayoutApp({ children }: LayoutProps<"/">) {
   }
   if (s.papel === "DONO") links.push({ href: "/recompras", rotulo: "Recompra e custos" });
   if (s.papel === "DONO" && process.env.AGENTES_HABILITADOS === "true") links.push({ href: "/agentes", rotulo: "Agentes da Black" });
+  if (await apareceNoMenuCampeonato(s)) links.push({ href: "/campeonato", rotulo: "Campeonato" });
   if (estudioHabilitado()) links.push({ href: "/estudio", rotulo: "Black Estúdio" });
   links.push({ href: "/cultura-black", rotulo: "Cultura Black" });
   links.push({ href: "/notificacoes", rotulo: "App e notificações" });
@@ -98,7 +101,8 @@ export default async function LayoutApp({ children }: LayoutProps<"/">) {
 
   return (
     <div className={`gestao-shell black-workspace ${appBlack ? "black-app black-sereno" : "crm-workspace"} flex min-h-full flex-1 flex-col lg:flex-row`}>
-      <RegistroApp area="equipe" />
+      <RegistroApp area="equipe" usuarioId={s.usuarioId} />
+      {(s.barbeiroId || GESTAO.includes(s.papel)) && <AvisosAgenda key={s.usuarioId} />}
       <Navegacao nome={s.nome} papel={s.papel} links={links} selos={selos} nomeBarbearia={cfg.nomeBarbearia} />
       <div className="black-workspace-content">
         <TopoWorkspace links={links} nome={s.nome} />

@@ -1,4 +1,20 @@
 import type { Prisma } from "@prisma/client";
+import { telefoneCanonico } from "./webhook";
+
+export async function recusouMensagensWhatsApp(tx: Pick<Prisma.TransactionClient, "cliente" | "conversa">, telefone: string) {
+  const canonico = telefoneCanonico(telefone);
+  const telefones = new Set([telefone, canonico]);
+  if (canonico.length === 13) {
+    const legado = canonico.slice(0, 4) + canonico.slice(5);
+    if (telefoneCanonico(legado) === canonico) telefones.add(legado);
+  }
+  const em = { in: [...telefones] };
+  const [cliente, conversa] = await Promise.all([
+    tx.cliente.findFirst({ where: { telefone: em, aceitaMensagens: false }, select: { id: true } }),
+    tx.conversa.findFirst({ where: { telefone: em, instagramIgsid: null, recusaAutomaticas: true }, select: { id: true } }),
+  ]);
+  return !!(cliente || conversa);
+}
 
 /** A mesma trava é usada pelo gatilho de cadastro e pelo pedido do contato. */
 export async function travarPreferencia(tx: Prisma.TransactionClient, telefone: string) {

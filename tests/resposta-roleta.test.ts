@@ -8,7 +8,7 @@ vi.mock("@/lib/dominios", () => ({ urlSite: () => "http://localhost:3000" }));
 vi.mock("@/lib/whatsapp/canal", () => ({ dentroJanela24h: janela, temJanela24h: cloud }));
 vi.mock("@/lib/whatsapp/conversas", () => ({ enviarNaConversa: enviar }));
 
-import { responderNudgeRoleta } from "@/lib/bot/resposta-roleta";
+import { responderNudgeRoleta, tratarRespostaRoleta } from "@/lib/bot/resposta-roleta";
 
 const conversa = { id: "conversa", clienteId: "cliente", ultimaEntradaEm: new Date() };
 const ativo = async () => true;
@@ -36,6 +36,21 @@ describe("resposta ao nudge da roleta", () => {
     expect(enviar.mock.calls[0][1]).not.toContain("http");
   });
 
+  it.each(["Quero marcar para sexta", "É sobre qual prêmio?", "Posso usar meu prêmio?", "Como aplica o prêmio?", "Não quero usar meu prêmio", "Atendente agora", null])("devolve %s ao atendimento habitual", async texto => {
+    const encaminhar = vi.fn();
+    expect(await tratarRespostaRoleta(conversa, { tipo: "NUDGE", jogadaId: "jogada" }, texto, ativo, encaminhar)).toBe(false);
+    expect(encaminhar).not.toHaveBeenCalled();
+    expect(enviar).not.toHaveBeenCalled();
+    expect(premio).not.toHaveBeenCalled();
+  });
+
+  it("encaminha quando alguém quer que a recepção aplique um prêmio no horário", async () => {
+    const encaminhar = vi.fn();
+    expect(await tratarRespostaRoleta(conversa, { tipo: "NUDGE", jogadaId: "jogada" }, "Quero usar meu prêmio no corte de sexta", ativo, encaminhar)).toBe(true);
+    expect(encaminhar).toHaveBeenCalledOnce();
+    expect(enviar).not.toHaveBeenCalled();
+    expect(premio).not.toHaveBeenCalled();
+  });
   it("aguarda a equipe quando o turno muda ou a janela oficial fecha", async () => {
     expect(await responderNudgeRoleta(conversa, "jogada", "Sim", async () => false)).toBe(false);
     cloud.mockReturnValue(true);

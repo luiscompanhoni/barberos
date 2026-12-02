@@ -10,24 +10,25 @@ import { recursoPiloto } from "@/lib/whatsapp/piloto-regras";
 import { travarPreferencia } from "@/lib/whatsapp/preferencia";
 import { testeEquipeAtivo } from "@/lib/whatsapp/teste-equipe";
 import { telefoneCanonico } from "@/lib/whatsapp/webhook";
+import { divulgacaoAtiva } from "./divulgacao-config";
 import { acompanhamentoRoletaAtivo, HORA, registrarEnvioRoleta } from "./jornada-roleta";
 
-export type DestinoRoleta = { id: string; telefone: string };
+export type DestinoRoleta = { id: string; telefone: string; jogadaId?: string; divulgacao?: boolean };
 type Janela = { ultimaEntradaEm: Date | null } | null;
 
-export function canalDaTrilhaRoleta(cfg: Pick<Configuracao, "botAtivo" | "fuso">, agora: number) {
-  return acompanhamentoRoletaAtivo() && cfg.botAtivo && horarioComercial(agora, cfg.fuso) &&
+export function canalDaTrilhaRoleta(cfg: Pick<Configuracao, "botAtivo" | "fuso">, agora: number, divulgacao = false) {
+  return (divulgacao ? divulgacaoAtiva() : acompanhamentoRoletaAtivo()) && cfg.botAtivo && horarioComercial(agora, cfg.fuso) &&
     !quarentenaRestauracao() && !recursoPiloto() && !testeEquipeAtivo() && process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true";
 }
 
-export function janelaDaTrilha(conversa: Janela, agora: number, permiteModelo = false) {
+export function janelaDaTrilha(conversa: Janela, agora: number, permiteModelo: boolean | string = false) {
   return !temJanela24h() || (!!conversa?.ultimaEntradaEm && +conversa.ultimaEntradaEm <= agora &&
-    agora - +conversa.ultimaEntradaEm < 24 * HORA) || (permiteModelo && !!process.env.WHATSAPP_TEMPLATE_AVISO?.trim());
+    agora - +conversa.ultimaEntradaEm < 24 * HORA) || (typeof permiteModelo === "string" ? Boolean(permiteModelo) : permiteModelo && !!process.env.WHATSAPP_TEMPLATE_AVISO?.trim());
 }
 
 /** As mudanças de titular e de preferência usam as mesmas travas. Releia o contato antes do transporte. */
 export function comContatoRoleta(
-  destino: DestinoRoleta, cfg: Pick<Configuracao, "botAtivo" | "fuso">, agora: number, permiteModelo: boolean,
+  destino: DestinoRoleta, cfg: Pick<Configuracao, "botAtivo" | "fuso">, agora: number, permiteModelo: boolean | string,
   executar: (tx: Prisma.TransactionClient) => Promise<boolean>,
 ) {
   return db.$transaction(async tx => {
@@ -35,7 +36,7 @@ export function comContatoRoleta(
     await travarPreferencia(tx, destino.telefone);
     const instante = Math.max(agora, Date.now());
     const config = await tx.configuracao.findUnique({ where: { id: 1 }, select: { botAtivo: true, fuso: true } });
-    if (!canalDaTrilhaRoleta(config ?? cfg, instante)) return false;
+    if (!canalDaTrilhaRoleta(config ?? cfg, instante, destino.divulgacao)) return false;
     const c = await tx.cliente.findFirst({ where: {
       id: destino.id, telefone: destino.telefone, aceitaMensagens: true, excluidoEm: null,
     }, select: { conversa: { select: { telefone: true, waId: true, ultimaEntradaEm: true, estado: true, recusaAutomaticas: true } } } });
@@ -45,12 +46,21 @@ export function comContatoRoleta(
     // Uma recusa ou um atendimento humano pode anteceder o vínculo do cadastro com a conversa.
     const semVinculo = !conversa && await tx.conversa.findUnique({ where: { telefone: destino.telefone }, select: { id: true } });
     if (semVinculo || !janelaDaTrilha(conversa ?? null, instante, permiteModelo)) return false;
+    if (destino.jogadaId && await tx.divulgacaoRoleta.findFirst({
+      where: { clienteId: destino.id, permiteAjuda: false, OR: [{ jogadaId: destino.jogadaId }, { jogadaBonusId: destino.jogadaId }] },
+      select: { clienteId: true },
+    })) return false;
     return executar(tx);
   }, { maxWait: 10_000, timeout: 60_000 });
 }
 
-export async function notificarRoleta(telefone: string, texto: string, permiteModelo = false) {
-  const r = await notificarCliente(telefone, texto, { apenasTextoLivre: !permiteModelo, pararSeHumano: true });
+export async function notificarRoleta(telefone: string, texto: string, permiteModelo: boolean | string = false) {
+  const r = await notificarCliente(telefone, texto, {
+    apenasTextoLivre: !permiteModelo, pararSeHumano: true,
+    ...(typeof permiteModelo === "string" && permiteModelo ? {
+      campanha: true, modeloExplicito: { nome: permiteModelo, idioma: "pt_BR", parametros: [] },
+    } : {}),
+  });
   return r.ok && (provedorWhatsApp() === "simulador" || ("wamid" in r && !!r.wamid))
     ? r : { ...r, ok: false, erro: r.erro ?? "Canal não confirmou o envio." };
 }

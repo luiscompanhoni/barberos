@@ -17,7 +17,7 @@ const ORDEM = { COMUM: 0, RARO: 1, EPICO: 2, LENDARIO: 3 } as const;
 
 type Aberta = { jogo: JogoCliente; pendente: JogadaCliente | null; fichas: number; vez: number };
 
-export function CaixasBlack({ jogos, aoAtualizar }: { jogos: JogoCliente[]; aoAtualizar?: () => void }) {
+export function CaixasBlack({ jogos, aoAtualizar }: { jogos: JogoCliente[]; aoAtualizar?: (confirmacao?: Promise<unknown>) => void }) {
   const [aberta, setAberta] = useState<Aberta | null>(null);
   const niveis = [...jogos].sort((a, b) => ORDEM[a.raridade] - ORDEM[b.raridade] || a.premiosPorJogada - b.premiosPorJogada);
 
@@ -60,8 +60,8 @@ export function CaixasBlack({ jogos, aoAtualizar }: { jogos: JogoCliente[]; aoAt
               </button>
 
               <h3 className="jogo-titulo relative z-10 mt-2 text-2xl">{j.nome}</h3>
-              <p className="jogo-subtitulo relative z-10 mt-1.5">{n} {n === 1 ? "prêmio garantido" : "prêmios garantidos"}</p>
-              {j.descricao && <p className="relative z-10 mt-2 text-xs leading-snug text-[#a39d95]">{j.descricao}</p>}
+              <p className="jogo-subtitulo relative z-10 mt-1.5">{j.estreia ? "Caixa rara da estreia" : `Até ${n} ${n === 1 ? "prêmio" : "prêmios"} por caixa`}</p>
+              {!j.estreia && j.descricao && <p className="relative z-10 mt-2 text-xs leading-snug text-[#a39d95]">{j.descricao}</p>}
               {j.multiplicador > 100 && <p className="relative z-10 mt-2 text-xs text-[#a39d95]">Assinante: +{j.multiplicador - 100}% nos prêmios em dinheiro.</p>}
 
               {j.vitrine.length > 0 && (
@@ -82,7 +82,7 @@ export function CaixasBlack({ jogos, aoAtualizar }: { jogos: JogoCliente[]; aoAt
               <div className="relative z-10 mt-4 w-full">
                 {guardada ? (
                   <button type="button" onClick={() => abrir(j)} className={`jogo-botao-ouro w-full ${css.pulsar}`}>
-                    <Gift size={18} /> Abrir prêmio guardado
+                    <Gift size={18} /> Continuar abertura
                   </button>
                 ) : (
                   <button type="button" onClick={() => abrir(j)} disabled={!pode} className="jogo-botao-ouro w-full">
@@ -91,7 +91,7 @@ export function CaixasBlack({ jogos, aoAtualizar }: { jogos: JogoCliente[]; aoAt
                 )}
               </div>
 
-              {!pode && j.comoGanhar.length > 0 && (
+              {!pode && !j.estreia && j.comoGanhar.length > 0 && (
                 <ul className="relative z-10 mt-3 grid gap-1 text-left text-[11px] leading-snug text-[#a39d95]">
                   {j.comoGanhar.map((t) => (
                     <li key={t} className="flex gap-1.5"><span className="text-[#e9c46a]">•</span>{t}</li>

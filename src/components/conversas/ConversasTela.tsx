@@ -7,6 +7,7 @@ import { formatarTelefone } from "@/lib/telefone";
 import { ENVIO_INSTAGRAM_SIMULADO } from "@/lib/instagram/status";
 import styles from "./conversas-crm.module.css";
 import { NovoContato } from "./NovoContato";
+import { FotoContato } from "./FotoContato";
 
 type Resumo = {
   id: string;
@@ -30,6 +31,7 @@ type Detalhe = {
   nomeVinculado?: string | null;
   referenciaDirect?: string;
   janelaAberta?: boolean;
+  whatsappOficial?: boolean;
   simulado?: boolean;
   nomePerfil: string | null;
   estado: "BOT" | "HUMANO";
@@ -43,10 +45,10 @@ const hora = (iso: string) =>
   new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 
 /** A equipe acompanha o bot e assume conversas pelo canal de origem. */
-export function ConversasTela({ podeConvidar }: { podeConvidar: boolean }) {
+export function ConversasTela({ podeConvidar, abrir = null }: { podeConvidar: boolean; abrir?: string | null }) {
   const [iniciandoConvite, setIniciandoConvite] = useState(false);
   const [lista, setLista] = useState<Resumo[]>([]);
-  const [aberta, setAberta] = useState<string | null>(null);
+  const [aberta, setAberta] = useState<string | null>(abrir);
   const [detalhe, setDetalhe] = useState<Detalhe | null>(null);
   const [texto, setTexto] = useState("");
   const [enviando, setEnviando] = useState(false);
@@ -56,8 +58,9 @@ export function ConversasTela({ podeConvidar }: { podeConvidar: boolean }) {
   const [novo, setNovo] = useState(false);
   const consultaRef = useRef("");
   const ultimaLista = useRef(0);
+  const ultimoDetalhe = useRef(0);
   const fim = useRef<HTMLDivElement>(null);
-  const abertaRef = useRef<string | null>(null);
+  const abertaRef = useRef<string | null>(abrir);
   const idEnvio = useRef<string | null>(null);
   const ultimaMensagemId = detalhe?.mensagens.at(-1)?.id;
 
@@ -68,28 +71,51 @@ export function ConversasTela({ podeConvidar }: { podeConvidar: boolean }) {
       if (pedido === ultimaLista.current) setLista(r);
     } catch (e) { if (pedido === ultimaLista.current) setErro((e as Error).message); }
   }, []);
-  const carregarDetalhe = useCallback((id: string) => api<Detalhe>(`/api/conversas/${id}`).then(r => {
-    if (abertaRef.current === id) setDetalhe(r);
-  }).catch((e) => { if (abertaRef.current === id) setErro(e.message); }), []);
+  const carregarDetalhe = useCallback(async (id: string) => {
+    const pedido = ++ultimoDetalhe.current;
+    try {
+      const r = await api<Detalhe>(`/api/conversas/${id}`);
+      if (pedido === ultimoDetalhe.current && abertaRef.current === id) setDetalhe(r);
+    } catch (e) {
+      if (pedido === ultimoDetalhe.current && abertaRef.current === id) setErro((e as Error).message);
+    }
+  }, []);
 
   useEffect(() => { const t = setTimeout(() => setConsulta(busca.trim()), 200); return () => clearTimeout(t); }, [busca]);
   useEffect(() => { consultaRef.current = consulta; carregarLista(); }, [consulta, carregarLista]);
 
   useEffect(() => {
-    const es = new EventSource("/api/eventos");
-    es.onmessage = (ev) => {
-      const e = JSON.parse(ev.data);
-      if (e.tipo !== "conversa") return;
-      carregarLista();
-      if (e.conversaId === abertaRef.current) carregarDetalhe(e.conversaId);
+    const recuperar = () => {
+      if (document.visibilityState === "hidden") return;
+      void carregarLista();
+      if (abertaRef.current) void carregarDetalhe(abertaRef.current);
     };
-    return () => es.close();
+    if (abertaRef.current) void carregarDetalhe(abertaRef.current);
+    const es = typeof EventSource === "undefined" ? null : new EventSource("/api/eventos");
+    if (es) {
+      es.onopen = recuperar;
+      es.onmessage = (ev) => {
+        try {
+          const e = JSON.parse(ev.data);
+          if (e.tipo !== "conversa" || document.visibilityState === "hidden") return;
+          void carregarLista();
+          if (e.conversaId === abertaRef.current) void carregarDetalhe(e.conversaId);
+        } catch { /* um evento inválido não interrompe a recuperação */ }
+      };
+    }
+    const timer = setInterval(recuperar, 15_000);
+    window.addEventListener("focus", recuperar);
+    window.addEventListener("online", recuperar);
+    document.addEventListener("visibilitychange", recuperar);
+    return () => {
+      es?.close();
+      clearInterval(timer);
+      window.removeEventListener("focus", recuperar);
+      window.removeEventListener("online", recuperar);
+      document.removeEventListener("visibilitychange", recuperar);
+    };
   }, [carregarLista, carregarDetalhe]);
 
-  useEffect(() => {
-    abertaRef.current = aberta;
-    if (aberta) carregarDetalhe(aberta);
-  }, [aberta, carregarDetalhe]);
   useEffect(() => {
     fim.current?.scrollIntoView({ block: "end" });
   }, [ultimaMensagemId]);
@@ -106,6 +132,7 @@ export function ConversasTela({ podeConvidar }: { podeConvidar: boolean }) {
     setAberta(id);
     setTexto("");
     setErro("");
+    if (id) void carregarDetalhe(id);
   }
 
   const enviar = async (e: React.FormEvent) => {
@@ -129,13 +156,15 @@ export function ConversasTela({ podeConvidar }: { podeConvidar: boolean }) {
       {novo && <NovoContato fechar={() => setNovo(false)} criado={id => { setNovo(false); setBusca(""); selecionar(id); void carregarLista(); }} />}
       <aside aria-label="Lista de conversas" className={`cartao overflow-y-auto p-0 ${aberta ? "hidden md:block" : ""}`}>
         <header className={styles.titulo}><p className="eyebrow">Relacionamento</p><h1 className="titulo-marca text-xl">Conversas</h1></header>
-        <div className="space-y-2 p-3"><label className="sr-only" htmlFor="busca-conversa">Buscar por nome, telefone ou canal</label><input id="busca-conversa" type="search" className="campo" placeholder="Buscar nome, telefone ou canal" maxLength={100} value={busca} onChange={e => setBusca(e.target.value)} /><button className="btn w-full" onClick={() => setNovo(true)}>+ Adicionar cliente</button>{podeConvidar && <Link className="btn block text-center" href="/conversas/convites">Acompanhar convites ao app</Link>}</div>
+        <div className="space-y-2 p-3"><label className="sr-only" htmlFor="busca-conversa">Buscar por nome, telefone ou canal</label><input id="busca-conversa" type="search" className="campo" placeholder="Buscar nome, telefone ou canal" maxLength={100} value={busca} onChange={e => setBusca(e.target.value)} /><button className="btn w-full" onClick={() => setNovo(true)}>+ Adicionar cliente</button>{podeConvidar && <Link className="btn block text-center" href="/conversas/convites">Acompanhar convites ao app</Link>}{podeConvidar && <Link className="btn block text-center" href="/conversas/roleta">Roleta da campanha</Link>}</div>
         {lista.length === 0 && <p role="status" className="p-4 text-sm text-zinc-500">{consulta ? "Nenhuma conversa encontrada." : "Nenhuma conversa ainda."}</p>}
         {erro && <p role="alert" className="px-3 text-sm text-red-700">{erro}</p>}
         <ul className="divide-y divide-zinc-100">
           {lista.map((c) => (
             <li key={c.id}>
-              <button onClick={() => selecionar(c.id)} aria-pressed={aberta === c.id} className={`${styles.contato} w-full px-4 py-3 text-left hover:bg-zinc-50 ${aberta === c.id ? "bg-zinc-100" : ""}`}>
+              <button onClick={() => selecionar(c.id)} aria-pressed={aberta === c.id} className={`${styles.contato} flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-zinc-50 ${aberta === c.id ? "bg-zinc-100" : ""}`}>
+                <FotoContato id={c.id} nome={nomeDe(c)} canal={c.canal} />
+                <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-semibold">{nomeDe(c)}</span>
                   {c.canal === "INSTAGRAM" && <span className="shrink-0 rounded bg-fuchsia-100 px-1.5 text-[11px] text-fuchsia-900">Instagram</span>}
@@ -143,6 +172,7 @@ export function ConversasTela({ podeConvidar }: { podeConvidar: boolean }) {
                   {c.naoLidas > 0 && <span className="ml-auto rounded-full bg-emerald-600 px-1.5 text-[11px] text-white">{c.naoLidas}</span>}
                 </div>
                 <p className="truncate text-xs text-zinc-500">{c.mensagens[0]?.texto ?? ""}</p>
+                </div>
               </button>
             </li>
           ))}
@@ -156,9 +186,10 @@ export function ConversasTela({ podeConvidar }: { podeConvidar: boolean }) {
           <>
             <header className="flex flex-wrap items-center gap-2 border-b border-zinc-200 px-4 py-2">
               <button className="btn md:hidden" aria-label="Voltar à lista de conversas" onClick={() => selecionar(null)}>‹</button>
+              <FotoContato key={detalhe.id} id={detalhe.id} nome={nomeDe(detalhe)} canal={detalhe.canal} />
               <div>
                 <p className="text-sm font-semibold">{nomeDe(detalhe)}</p>
-                <p className="text-xs text-zinc-500">{detalhe.canal === "INSTAGRAM" ? "Instagram Direct" : formatarTelefone(detalhe.telefone ?? "")} · {detalhe.estado === "BOT" ? "Bot respondendo" : "Equipe respondendo"}</p>
+                <p className="text-xs text-zinc-500">{detalhe.canal === "INSTAGRAM" ? "Instagram Direct" : formatarTelefone(detalhe.telefone ?? "")} · {detalhe.whatsappOficial && "WhatsApp oficial · "}{detalhe.estado === "BOT" ? "Bot respondendo" : "Equipe respondendo"}</p>
                 {detalhe.nomeVinculado && <p className="text-xs text-zinc-500">Telefone informado · vínculo não verificado</p>}
               </div>
               <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -199,6 +230,9 @@ export function ConversasTela({ podeConvidar }: { podeConvidar: boolean }) {
             </div>
             {detalhe.canal === "INSTAGRAM" && (!detalhe.janelaAberta || detalhe.simulado) && (
               <p role="status" className="px-4 pt-2 text-xs text-zinc-600">{detalhe.janelaAberta ? "Envio simulado." : "A janela de 24h fechou. Aguarde uma mensagem pelo Instagram."}</p>
+            )}
+            {detalhe.whatsappOficial && detalhe.janelaAberta === false && (
+              <p role="status" className="px-4 pt-2 text-xs text-zinc-600">A janela de 24h fechou. Aguarde uma mensagem pelo WhatsApp oficial.</p>
             )}
             <form onSubmit={enviar} className="flex gap-2 border-t border-zinc-200 p-3">
               <input className="campo" aria-label="Mensagem para a conversa selecionada" placeholder={detalhe.estado === "BOT" ? "Responder (assume a conversa)" : "Escreva uma mensagem"} value={texto} disabled={enviando || detalhe.janelaAberta === false} onChange={(e) => { idEnvio.current = null; setTexto(e.target.value); }} />

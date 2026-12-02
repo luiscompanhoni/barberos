@@ -1,25 +1,69 @@
-import type { EstadoConversa } from "@prisma/client";
+import type { EstadoConversa, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { auditar } from "@/lib/auditoria";
+import { EQUIPE } from "@/lib/auth/sessao";
+import { CAMPEONATO_ID, habilitado } from "@/lib/campeonato/campanha";
 import { ErroNegocio, proibido } from "@/lib/erros";
+import { quarentenaRestauracao } from "@/lib/recuperacao/quarentena";
 import { telefoneCanonico } from "./webhook";
 import { normalizarTelefone } from "@/lib/telefone";
 import { atendimentoAposPiloto, campanhasManuaisAposPiloto, recursoPiloto, permitePiloto } from "./piloto-regras";
+import { recusouMensagensWhatsApp } from "./preferencia";
 import { envioTesteEquipe, testeEquipeAtivo } from "./teste-equipe";
 export async function estadoPiloto() {
   return recursoPiloto() ? db.pilotoEntrevistaWhatsApp.findUnique({ where: { id: 1 } }) : null;
 }
-export async function reservarEnvioPiloto(para: string, origem: string) {
+
+function avisosEquipeHabilitados() {
+  return habilitado() && process.env.CAMPEONATO_WHATSAPP_HABILITADO === "true" &&
+    process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true" && !testeEquipeAtivo() && !quarentenaRestauracao();
+}
+
+async function pilotoPermiteAvisosEquipe(tx: Pick<Prisma.TransactionClient, "pilotoEntrevistaWhatsApp">) {
+  if (!recursoPiloto()) return true;
+  const piloto = await tx.pilotoEntrevistaWhatsApp.findUnique({ where: { id: 1 }, select: { ativo: true } });
+  return piloto?.ativo === false;
+}
+
+export async function avisosEquipeCampeonatoLiberados() {
+  return avisosEquipeHabilitados() && await pilotoPermiteAvisosEquipe(db);
+}
+
+async function envioEquipeCampeonato(tx: Prisma.TransactionClient, para: string, reserva?: string) {
+  if (!reserva || !avisosEquipeHabilitados() || !await pilotoPermiteAvisosEquipe(tx)) return false;
+  const telefone = normalizarTelefone(para);
+  if (!telefone) return false;
+  const usuario = await tx.usuario.findFirst({
+    where: { telefone, ativo: true, papel: { in: EQUIPE }, telefoneVerificadoEm: { not: null } }, select: { id: true },
+  });
+  if (!usuario || await recusouMensagensWhatsApp(tx, telefone)) return false;
+  const envio = await tx.campeonatoEnvio.updateMany({
+    where: {
+      id: reserva, usuarioId: usuario.id, estado: "RESERVADO", campeonatoId: CAMPEONATO_ID,
+      OR: [{ chave: { startsWith: "lembrete:" } }, { chave: { startsWith: "boletim:" } }],
+      campeonato: { publicadoEm: { lte: new Date() }, encerradoEm: null,
+        participantes: { some: { usuarioId: usuario.id, aceitaLembrete: true } } },
+    },
+    data: { estado: "ENVIANDO" },
+  });
+  return envio.count === 1;
+}
+
+export async function reservarEnvioPiloto(para: string, origem: string, reservaCampeonato?: string) {
   if (testeEquipeAtivo()) {
     if (await envioTesteEquipe(para, origem)) return;
     throw new ErroNegocio("Teste de atendimento restrito à equipe.", 403);
   }
-  if (!recursoPiloto()) {
+  if (!recursoPiloto() && origem !== "CAMPEONATO") {
     if (origem === "ENTREVISTA_PILOTO") throw new ErroNegocio("Piloto indisponível.", 403);
     return;
   }
   await db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('whatsapp-piloto',0))`;
+    if (origem === "CAMPEONATO") {
+      if (await envioEquipeCampeonato(tx, para, reservaCampeonato)) return;
+      throw new ErroNegocio("Aviso do campeonato indisponível para este destinatário.", 403);
+    }
     const p = await tx.pilotoEntrevistaWhatsApp.findUnique({ where: { id: 1 } });
     if (!p) throw new ErroNegocio("Modo piloto: nenhum destinatário autorizado.", 403);
     if (["ATENDIMENTO", "PAGAMENTO_CONFIRMADO"].includes(origem) && atendimentoAposPiloto(p)) return;

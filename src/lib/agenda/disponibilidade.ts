@@ -95,10 +95,17 @@ export type ParametrosHorarios = {
 
 /** Inicios possiveis (ms UTC) para um servico de `duracaoMin`. */
 export function horariosLivres(p: ParametrosHorarios): number[] {
-  const dur = p.duracaoMin * MIN;
+  return opcoesLivres(p).map(o => o.inicio);
+}
+
+export function opcoesLivres(p: Omit<ParametrosHorarios, "duracaoMin"> & {
+  duracaoMin: number | ((inicio: number) => number);
+  agruparPorDuracao?: boolean;
+}) {
   const passo = p.granularidadeMin * MIN;
   const folga = p.intervaloEntreClientesMin * MIN;
-  if (dur <= 0 || passo <= 0) return [];
+  const fixa = typeof p.duracaoMin === "number" ? p.duracaoMin : null;
+  if ((fixa !== null && fixa <= 0) || passo <= 0) return [];
 
   // O intervalo entre clientes "alarga" cada atendimento existente dos dois lados.
   const ocupados = [
@@ -107,11 +114,23 @@ export function horariosLivres(p: ParametrosHorarios): number[] {
   ];
   const livres = subtrair(p.janelas, ocupados);
 
-  const out: number[] = [];
+  const out: { inicio: number; duracaoMin: number }[] = [];
+  const passoBusca = p.agruparPorDuracao ? MIN : passo;
   for (const l of livres) {
-    let s = Math.max(l.inicio, p.naoAntesDe);
-    s = Math.ceil(s / passo) * passo; // alinha na grade (00, 15, 30, 45)
-    for (; s + dur <= l.fim; s += passo) out.push(s);
+    let inicio = Math.max(l.inicio, p.naoAntesDe);
+    if (!p.agruparPorDuracao || inicio > l.inicio) inicio = Math.ceil(inicio / passoBusca) * passoBusca;
+    while (inicio + (fixa ?? 1) * MIN <= l.fim) {
+      const duracaoMin = typeof p.duracaoMin === "function" ? p.duracaoMin(inicio) : p.duracaoMin;
+      const duracao = duracaoMin * MIN;
+      const cabe = duracao > 0 && inicio + duracao <= l.fim;
+      if (cabe) out.push({ inicio, duracaoMin });
+      // Sem encaixe neste início, a cotação ainda pode encolher mais à frente.
+      inicio += p.agruparPorDuracao && cabe ? Math.max(passoBusca, duracao + folga) : passoBusca;
+    }
   }
   return out;
+}
+
+export function duracaoNoHorario(d: { duracaoMin: number; duracoesPorHorario?: Record<string, number> }, inicio: string) {
+  return d.duracoesPorHorario?.[inicio] ?? d.duracaoMin;
 }

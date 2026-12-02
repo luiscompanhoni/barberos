@@ -8,6 +8,7 @@ import { configuracao } from "@/lib/agenda/carregar";
 import { dataLocal } from "@/lib/agenda/tempo";
 import { db } from "@/lib/db";
 import { atendimentoCondicionadoAvaliacao } from "@/lib/avaliacoes/convites";
+import { carregarEstreia, participaDaEstreia, type EstadoEstreia } from "./estreia";
 import { fichasDevidas, gratisDevida } from "./regras";
 
 type Tx = Prisma.TransactionClient;
@@ -18,9 +19,10 @@ export function contarDesde(j: Pick<Jogo, "contarDesde" | "inicioEm">) {
 }
 
 /** Cria as fichas que faltam para o cliente neste jogo. */
-export async function sincronizarFichas(tx: Tx, clienteId: string, jogo: Jogo, agora = new Date()) {
+export async function sincronizarFichas(tx: Tx, clienteId: string, jogo: Jogo, agora = new Date(), estreia?: Pick<EstadoEstreia, "cadastroEm" | "concluidaEm"> | null) {
   const condicionado = await atendimentoCondicionadoAvaliacao(tx, clienteId, jogo.id, agora);
-  const desde = contarDesde(jogo);
+  const ativacao = contarDesde(jogo);
+  const desde = estreia && estreia.cadastroEm > ativacao ? estreia.cadastroEm : ativacao;
   const fuso = (await configuracao(tx)).fuso;
   const precisa = (n: number) => n > 0;
   const [atendimentos, indicacoes, mensalidades, cliente, ultimaGratis] = await Promise.all([
@@ -53,7 +55,9 @@ export async function sincronizarFichas(tx: Tx, clienteId: string, jogo: Jogo, a
     hoje: dataLocal(agora, fuso),
     desde: dataLocal(desde, fuso),
   });
-  const gratis = gratisDevida(jogo.gratisACadaDias, ultimaGratis?.criadoEm ?? null, agora.getTime());
+  const ultima = ultimaGratis?.criadoEm ?? null;
+  const inicioPeriodo = estreia?.concluidaEm && (!ultima || estreia.concluidaEm > ultima) ? estreia.concluidaEm : ultima;
+  const gratis = gratisDevida(jogo.gratisACadaDias, inicioPeriodo, agora.getTime());
   const dados: Prisma.FichaJogoCreateManyInput[] = devidas.map((d) => ({ jogoId: jogo.id, clienteId, origem: d.origem, referencia: d.referencia }));
   if (gratis.devida) dados.push({ jogoId: jogo.id, clienteId, origem: "GRATIS", referencia: dataLocal(agora, fuso) });
   if (dados.length) await tx.fichaJogo.createMany({ data: dados, skipDuplicates: true });
@@ -67,18 +71,25 @@ export const fichasLivres = (clienteId: string, jogoId: string, agora = new Date
 
 /** Quantas jogadas o cliente tem em cada jogo (sincroniza antes). */
 export async function contarFichas(clienteId: string, jogos: Jogo[]) {
-  const proximas = new Map<string, Date | null>();
-  await db.$transaction(async (tx) => {
-    for (const j of jogos) proximas.set(j.id, (await sincronizarFichas(tx, clienteId, j)).proximaGratisEm);
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`jogos:${clienteId}`}))`;
+    const cadastro = await carregarEstreia(tx, clienteId);
+    if (cadastro && !cadastro.concluidaEm) {
+      const fichas = new Map(jogos.map(j => [j.id, {
+        fichas: Number(participaDaEstreia(j.id) && !cadastro.usados.has(j.id)), proximaGratisEm: null as Date | null,
+      }]));
+      return { estreia: true, fichas };
+    }
+    const proximas = new Map<string, Date | null>();
+    const agora = new Date();
+    for (const jogo of jogos) proximas.set(jogo.id, (await sincronizarFichas(tx, clienteId, jogo, agora, cadastro)).proximaGratisEm);
+    const n = await tx.fichaJogo.groupBy({
+      by: ["jogoId"], where: { clienteId, jogoId: { in: jogos.map(j => j.id) }, jogadaId: null,
+        OR: [{ expiraEm: null }, { expiraEm: { gt: agora } }] }, _count: true,
+    });
+    const qtd = new Map(n.map(x => [x.jogoId, x._count]));
+    return { estreia: false, fichas: new Map(jogos.map(j => [j.id, { fichas: qtd.get(j.id) ?? 0, proximaGratisEm: proximas.get(j.id) ?? null }])) };
   });
-  const agora = new Date();
-  const n = await db.fichaJogo.groupBy({
-    by: ["jogoId"],
-    where: { clienteId, jogoId: { in: jogos.map((j) => j.id) }, jogadaId: null, OR: [{ expiraEm: null }, { expiraEm: { gt: agora } }] },
-    _count: true,
-  });
-  const qtd = new Map(n.map((x) => [x.jogoId, x._count]));
-  return new Map(jogos.map((j) => [j.id, { fichas: qtd.get(j.id) ?? 0, proximaGratisEm: proximas.get(j.id) ?? null }]));
 }
 
 /** Textos de "como ganhar mais jogadas" a partir das regras do jogo. */

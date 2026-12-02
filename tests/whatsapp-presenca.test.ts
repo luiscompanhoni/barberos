@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { enviarTextoEvolution, indicarDigitacaoEvolution } from "@/lib/whatsapp/evolution";
 import { sincronizarDisponibilidadeAtendimento } from "@/lib/whatsapp/disponibilidade-atendimento";
+import { comPrazoDeEnvio, ERRO_PRAZO_ENVIO } from "@/lib/whatsapp/prazo-envio";
 
 const m = vi.hoisted(() => ({ cfg: vi.fn(), piloto: vi.fn(), transporte: vi.fn() }));
 vi.mock("@/lib/agenda/carregar", () => ({ configuracao: m.cfg }));
@@ -40,6 +41,17 @@ it("mantém o texto comum sem o campo de prévia", async () => {
   await enviarTextoEvolution("5547999990000", "https://black.example");
   const [, req] = m.transporte.mock.calls[0];
   expect(JSON.parse(req.body)).toEqual({ number: "5547999990000", text: "https://black.example" });
+});
+
+it("bloqueia a requisição no corte sem afetar envios comuns", async () => {
+  const enviar = () => enviarTextoEvolution("5547999990000", "Aviso da equipe");
+  await expect(comPrazoDeEnvio(Date.now(), async () => {
+    await Promise.resolve();
+    return enviar();
+  })).rejects.toThrow(ERRO_PRAZO_ENVIO);
+  expect(m.transporte).not.toHaveBeenCalled();
+  await enviar();
+  expect(m.transporte).toHaveBeenCalledOnce();
 });
 
 it("indica digitação no chat sem mandar mensagem nem agendar uma entrega", async () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ConferenciaPlanoCliente } from "./ConferenciaPlanoCliente";
 import { useAcesso } from "@/components/AcessoContexto";
 import { Modal } from "@/components/Modal";
 import { api, ErroApi, reais } from "@/lib/cliente-api";
@@ -16,7 +17,7 @@ export type ServicoApi = {
   barbeiros: { barbeiroId: string; duracaoMin: number | null; precoCentavos: number | null }[];
 };
 type ClienteApi = { id: string; nome: string; telefone: string; observacoes: string | null };
-type Disp = { barbeiroId: string; nome: string; duracaoMin: number; precoCentavos: number; horarios: string[] };
+type Disp = { barbeiroId: string; nome: string; duracaoMin: number; duracoesPorHorario?: Record<string, number>; precoCentavos: number; horarios: string[] };
 
 export function EncaixeModal(p: {
   data: string;
@@ -55,11 +56,13 @@ export function EncaixeModal(p: {
   const [ofertaAvulso, setOfertaAvulso] = useState<{ chave: string; preco: number } | null>(null);
   const [planoCliente, setPlanoCliente] = useState<{ nome: string; valida: boolean } | null>(null);
   const enviando = useRef(false);
-  const consulta = new URLSearchParams({ data: p.data, servicoId, barbeiroId, ...(duracao ? { duracaoMin: duracao } : {}), ...(cadeiraId !== "padrao" ? { cadeiraId } : {}) }).toString();
+  const consulta = new URLSearchParams({ data: p.data, servicoId, barbeiroId, ...(cliente ? { clienteId: cliente.id } : {}),
+    ...(duracao ? { duracaoMin: duracao } : {}), ...(cadeiraId !== "padrao" ? { cadeiraId } : {}) }).toString();
   const chaveDisp = `${consulta}&revisao=${revisaoDisp}`;
   const respostaAtual = respostaDisp?.chave === chaveDisp ? respostaDisp : null;
   const disp = respostaAtual?.valor ?? null;
   const horario = escolhaHorario?.chave === chaveDisp ? escolhaHorario.valor : "";
+  const minutos = disp?.duracoesPorHorario?.[horario] ?? disp?.duracaoMin;
   const chaveAceite = JSON.stringify([chaveDisp, horario, cliente?.id ?? null, nome, telefone, semPreferencia, realizado]);
   const avulso = ofertaAvulso?.chave === chaveAceite ? ofertaAvulso : null;
   function invalidarAceite() { setOfertaAvulso(null); setErro(""); }
@@ -85,8 +88,10 @@ export function EncaixeModal(p: {
         const d = r[0] ?? null;
         setRespostaDisp({ chave: chaveDisp, valor: d });
         setLimiteRealizado(Date.now());
-        const alvo = p.inicio ? new Date(p.inicio).toISOString() : "";
-        setEscolhaHorario({ chave: chaveDisp, valor: d?.horarios.includes(alvo) ? alvo : "" });
+        setEscolhaHorario(anterior => {
+          const alvo = anterior?.valor || (p.inicio ? new Date(p.inicio).toISOString() : "");
+          return { chave: chaveDisp, valor: d?.horarios.includes(alvo) ? alvo : "" };
+        });
       })
       .catch((e) => vivo && setRespostaDisp({ chave: chaveDisp, valor: null, erro: e.message }));
     return () => { vivo = false; };
@@ -105,9 +110,9 @@ export function EncaixeModal(p: {
     if (enviando.current) return;
     setErro("");
     if (!servicoId) return setErro("Escolha o serviço.");
-    if (!disp || !horario || !disp.horarios.includes(horario)) return setErro("Aguarde a consulta atual e escolha um horário livre.");
+    if (!disp || minutos === undefined || !horario || !disp.horarios.includes(horario)) return setErro("Aguarde a consulta atual e escolha um horário livre.");
     if (forcarAvulso && !avulso) return setErro("A seleção mudou. Confira novamente o valor antes de aceitar o avulso.");
-    if (realizado && disp && Date.parse(horario) + disp.duracaoMin * 60_000 > Date.now()) {
+    if (realizado && Date.parse(horario) + minutos * 60_000 > Date.now()) {
       return setErro("Escolha um horário em que o atendimento já tenha terminado.");
     }
     if (!cliente && (!nome.trim() || telefone.replace(/\D/g, "").length < 10)) {
@@ -117,7 +122,7 @@ export function EncaixeModal(p: {
     try {
       await api("/api/agendamentos", {
         method: "POST",
-        body: { barbeiroId, servicoId, duracaoEsperadaMin: disp.duracaoMin,
+        body: { barbeiroId, servicoId, duracaoEsperadaMin: minutos,
           ...(forcarAvulso ? { precoEsperadoCentavos: avulso!.preco } : {}),
           ...(duracao ? { duracaoMin: Number(duracao) } : {}), ...(cadeiraId !== "padrao" ? { cadeiraId: cadeiraId || null } : {}), inicio: horario, semPreferencia, forcarAvulso, realizado, cliente: cliente ? { id: cliente.id } : { nome: nome.trim(), telefone } },
       });
@@ -134,7 +139,8 @@ export function EncaixeModal(p: {
   }
 
   const hora = (iso: string) => minParaHhmm(minutosLocal(Date.parse(iso), p.fuso));
-  const horarios = disp?.horarios.filter((h) => !realizado || Date.parse(h) + disp.duracaoMin * 60_000 <= limiteRealizado) ?? [];
+  const horarios = disp?.horarios.filter(h => !realizado ||
+    Date.parse(h) + (disp.duracoesPorHorario?.[h] ?? disp.duracaoMin) * 60_000 <= limiteRealizado) ?? [];
 
   return (
     <Modal titulo="Novo horário" onFechar={p.onFechar}>
@@ -169,7 +175,7 @@ export function EncaixeModal(p: {
             {cadeiras.filter(c => c.ativa).map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
           </select></label>
         </div>
-        {disp && <p className="text-xs text-zinc-500">{disp.duracaoMin} min · {reais(disp.precoCentavos)}</p>}
+        {disp && <p className="text-xs text-zinc-500">{minutos} min · {reais(disp.precoCentavos)}</p>}
         {servicoId && !respostaAtual && <p role="status" className="text-sm text-zinc-500">Consultando horários, valor e duração…</p>}
         {respostaAtual?.erro && <div className="space-y-2"><p role="alert" className="text-sm text-red-600">{respostaAtual.erro}</p><button type="button" className="btn" onClick={() => { invalidarAceite(); setRevisaoDisp(n => n + 1); }}>Tentar consultar novamente</button></div>}
         {respostaAtual && !disp && !respostaAtual.erro && <p className="text-sm text-zinc-500">Não há disponibilidade para esta seleção. Escolha outro serviço ou profissional.</p>}
@@ -193,6 +199,7 @@ export function EncaixeModal(p: {
         <div>
           <label className="rotulo">Cliente</label>
           {cliente ? (
+            <>
             <div className="flex items-center justify-between rounded-lg border border-zinc-300 px-3 py-2 text-sm">
               <span>
                 <b>{cliente.nome}</b> · {formatarTelefone(cliente.telefone)}
@@ -204,6 +211,8 @@ export function EncaixeModal(p: {
               </span>
               <button type="button" className="text-zinc-500 underline" onClick={() => { invalidarAceite(); setCliente(null); setBusca(""); setPlanoCliente(null); }}>trocar</button>
             </div>
+            <ConferenciaPlanoCliente clienteId={cliente.id} />
+            </>
           ) : (
             <>
               <input className="campo" placeholder="Buscar por nome ou celular" value={busca} onChange={(e) => setBusca(e.target.value)} />

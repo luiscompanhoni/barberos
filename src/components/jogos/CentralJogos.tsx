@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ChevronRight, Gift } from "lucide-react";
 import { api } from "@/lib/cliente-api";
-import type { CentralJogos as Central, JogoCliente } from "@/lib/jogos/tipos";
+import { RESUMO_ESTREIA, type CentralJogos as Central, type JogoCliente } from "@/lib/jogos/tipos";
 import { BotaoSom } from "./kit/BotaoSom";
 import { IconePremio, Monograma } from "./kit/IconePremio";
 import { som } from "./kit/som";
@@ -21,13 +21,17 @@ export function CentralJogos() {
   useEffect(() => { api<Central>("/api/cliente/jogos").then(setC).catch((e) => setErro(e.message)); }, []);
   if (!c) return <p className="py-16 text-center text-sm text-zinc-500">{erro || "Carregando os jogos..."}</p>;
 
-  const roleta = c.jogos.find((j) => j.tipo === "ROLETA");
-  const caixas = c.jogos.filter((j) => j.tipo === "CAIXA");
-  const raspa = c.jogos.find((j) => j.tipo === "RASPADINHA");
+  const participantes = c.jogos.filter(j => j.estreia);
+  const estreia = participantes.length > 0;
+  const jogos = estreia ? participantes : c.jogos;
+  const roleta = jogos.find((j) => j.tipo === "ROLETA");
+  const caixas = jogos.filter((j) => j.tipo === "CAIXA");
+  const raspa = jogos.find((j) => j.tipo === "RASPADINHA");
   const cartoes: Cartao[] = [
     ...(roleta ? [{ href: `/c/jogos/${roleta.id}`, titulo: roleta.nome, sub: "Gire e ganhe", fichas: roleta.fichas, pendente: !!roleta.pendente, vitrine: roleta.vitrine, arte: <ArteRoleta />, dica: roleta.comoGanhar[0] ?? "" }] : []),
     ...(caixas.length ? [{
-      href: "/c/jogos/caixas", titulo: "Caixas-surpresa", sub: caixas.map((x) => x.nome.replace(/^Caixa\s+/i, "")).join(" · "),
+      href: estreia ? `/c/jogos/${caixas[0].id}` : "/c/jogos/caixas",
+      titulo: estreia ? caixas[0].nome : "Caixas-surpresa", sub: estreia ? "Caixa rara" : caixas.map((x) => x.nome.replace(/^Caixa\s+/i, "")).join(" · "),
       fichas: caixas.reduce((t, x) => t + x.fichas, 0), pendente: caixas.some((x) => x.pendente),
       vitrine: caixas.flatMap((x) => x.vitrine), arte: <ArteCaixa />, dica: caixas.flatMap((x) => x.comoGanhar)[0] ?? "",
     }] : []),
@@ -43,6 +47,8 @@ export function CentralJogos() {
         </div>
         <BotaoSom />
       </div>
+
+      {estreia && <p className="text-sm text-zinc-600">{RESUMO_ESTREIA}</p>}
 
       <Link href="/c/premios" className="jogo-palco flex items-center gap-3 p-4">
         <Gift className="text-[#e9c46a]" size={22} />
@@ -61,8 +67,8 @@ export function CentralJogos() {
                 <h2 className="jogo-titulo mt-1 text-2xl">{k.titulo}</h2>
               </div>
               {k.pendente
-                ? <span className="jogo-selo animate-pulse">Prêmio guardado</span>
-                : <span className="jogo-contador"><b>{k.fichas}</b></span>}
+                ? <span className="jogo-selo animate-pulse">Jogada em andamento</span>
+                : <span className="jogo-contador"><b>{k.fichas}</b><span className="sr-only"> {k.fichas === 1 ? "jogada disponível" : "jogadas disponíveis"}</span></span>}
             </div>
             <div className="relative z-10 my-4 grid h-36 place-items-center transition group-hover:scale-[1.03]">{k.arte}</div>
             <div className="relative z-10 flex items-center gap-2">
@@ -73,12 +79,12 @@ export function CentralJogos() {
               ))}
               <span className="ml-auto text-xs font-bold uppercase tracking-wider text-[#e9c46a]">{k.pendente ? "Revelar" : k.fichas ? "Jogar" : "Ver"} →</span>
             </div>
-            {!k.fichas && !k.pendente && k.dica && <p className="relative z-10 mt-3 text-[11px] text-zinc-500">{k.dica}</p>}
+            {!estreia && !k.fichas && !k.pendente && k.dica && <p className="relative z-10 mt-3 text-[11px] text-zinc-500">{k.dica}</p>}
           </Link>
         ))}
       </div>
       {c.assinante && <ul className="space-y-1 text-center text-xs text-zinc-500" aria-label="Bônus de assinante por jogo">
-        {c.jogos.filter(j => j.multiplicador > 100).map(j => <li key={j.id}>{j.nome}: +{j.multiplicador - 100}% nos prêmios em dinheiro.</li>)}
+        {jogos.filter(j => j.multiplicador > 100).map(j => <li key={j.id}>{j.nome}: +{j.multiplicador - 100}% nos prêmios em dinheiro.</li>)}
       </ul>}
     </div>
   );

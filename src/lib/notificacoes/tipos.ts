@@ -1,4 +1,4 @@
-export type CategoriaNotificacao = "AGENDA" | "AVALIACAO" | "RECOMPRA" | "EQUIPE" | "TESTE";
+export type CategoriaNotificacao = "AGENDA" | "AVALIACAO" | "RECOMPRA" | "EQUIPE" | "TESTE" | "REMARCACAO_EQUIPE";
 export type PreferenciasNotificacoes = { agenda: boolean; avaliacoes: boolean; recompra: boolean; equipe: boolean };
 export type NotificacaoDto = {
   id: string; categoria: CategoriaNotificacao; titulo: string; corpo: string; href: string;

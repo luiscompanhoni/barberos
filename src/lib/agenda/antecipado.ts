@@ -23,9 +23,9 @@ type Tx = Prisma.TransactionClient;
 const reais = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 /** Motivo para nao poder pagar antes (ou null se pode). */
-export function motivoParaNaoPagar(ag: { status: string; assinaturaId: string | null; precoCentavos: number; inicio: Date }, agora = Date.now()) {
+export function motivoParaNaoPagar(ag: { status: string; assinaturaId: string | null; agendaEspecial?: boolean; precoCentavos: number; inicio: Date }, agora = Date.now()) {
   if (ag.status !== "MARCADO" && ag.status !== "CONFIRMADO") return "Esse horário não está mais marcado.";
-  if (ag.assinaturaId) return "Esse horário é pelo plano: não tem nada a pagar.";
+  if (ag.assinaturaId && !ag.agendaEspecial) return "Esse horário é pelo plano: não tem nada a pagar.";
   if (ag.precoCentavos <= 0) return "Esse horário não tem valor a pagar.";
   if (ag.inicio.getTime() <= agora) return "Esse horário já começou: pague no balcão.";
   return null;

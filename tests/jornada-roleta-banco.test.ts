@@ -1,6 +1,9 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { alterarStatus, criarAgendamento } from "@/lib/agenda/agendamentos";
+import { dataLocal, minutosLocal, minParaHhmm } from "@/lib/agenda/tempo";
+import { BALOES_RETOMADA_ROLETA } from "@/lib/bot/roteiros-ativos";
+import { executarFerramenta } from "@/lib/bot/ferramentas";
 import { configuracao } from "@/lib/agenda/carregar";
 import { lembrarHorarios } from "@/lib/automacoes/lembrar-horarios";
 import { rodarAutomacoes } from "@/lib/automacoes/rotina";
@@ -80,7 +83,7 @@ describe.skipIf(!habilitado)("jornada da roleta com PostgreSQL e WhatsApp simula
     vi.stubEnv("SITE_URL", "https://black.exemplo.test");
     for (const flag of ["BARBEROS_QUARENTENA_RESTAURACAO", "WHATSAPP_ENVIOS_BLOQUEADOS", "WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO",
       "WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "WHATSAPP_ATENDIMENTO_IA_PAGA", "WHATSAPP_ATENDIMENTO_APOS_PILOTO", "RECRUTAMENTO_ENTREVISTAS_WHATSAPP_ATIVO",
-      "WHATSAPP_ROLETA_ACOMPANHAMENTO_ATIVO", "WHATSAPP_ROLETA_UPSELL_ATIVO"]) vi.stubEnv(flag, "false");
+      "WHATSAPP_ROLETA_ACOMPANHAMENTO_ATIVO", "WHATSAPP_ROLETA_UPSELL_ATIVO", "ROLETA_DIVULGACAO_ATIVA"]) vi.stubEnv(flag, "false");
   });
   afterAll(async () => {
     vi.unstubAllGlobals();
@@ -225,6 +228,128 @@ describe.skipIf(!habilitado)("jornada da roleta com PostgreSQL e WhatsApp simula
     expect(await db.mensagem.findFirst({ where: { conversa: { telefone: c.telefone }, autor: "NOTA" }, select: { texto: true } }))
       .toMatchObject({ texto: expect.stringContaining("próximo corte") });
     expect((await falas(c.telefone)).every(t => !/\bvocê\b/i.test(t))).toBe(true);
+  });
+
+  it("retoma a roleta pública após três horas e agendar no WhatsApp vincula o prêmio", async () => {
+    vi.stubEnv("ROLETA_DIVULGACAO_ATIVA", "true");
+    const c = await cliente();
+    const jogadaId = await girar(c.id, "BRINDE");
+    await db.divulgacaoRoleta.create({ data: { clienteId: c.id, jogadaId, origem: "RADIO", permiteAjuda: true } });
+    const agora = Date.now(), cfg = await configuracao(), opcoes = { clienteIds: [c.id] };
+    const ganho = new Date(agora - 3 * HORA + 60_000);
+    await db.jornadaRoleta.update({ where: { jogadaId }, data: { ganhouEm: ganho, girouEm: ganho } });
+    expect(await db.conversa.count({ where: { clienteId: c.id } })).toBe(0);
+    await registrarAbandonosRoleta(agora, opcoes);
+    expect(await rodarNudgesRoleta(agora, cfg, opcoes)).toBe(0);
+    await registrarAbandonosRoleta(agora + 61_000, opcoes);
+    const enviadas = await Promise.all([rodarNudgesRoleta(agora + 61_000, cfg, opcoes), rodarNudgesRoleta(agora + 61_000, cfg, opcoes)]);
+    expect(enviadas.sort()).toEqual([0, 1]);
+    expect(await falas(c.telefone)).toEqual(BALOES_RETOMADA_ROLETA);
+
+    const modelo = { criar: vi.fn() };
+    await receberMensagem({ telefone: c.telefone, texto: "Sim, pode!", wamid: randomUUID() }, { modelo });
+    const conversa = await obterConversa(c.telefone);
+    expect(await lerJornada(jogadaId)).toMatchObject({ respondeuEm: expect.any(Date) });
+    expect(await db.mensagem.findFirst({ where: { conversaId: conversa.id, autor: "BOT" }, select: { texto: true } }))
+      .toEqual({ texto: expect.stringContaining("Qual atendimento tu quer marcar") });
+    expect(modelo.criar).not.toHaveBeenCalled();
+
+    const outraPessoa = await cliente();
+    const { agendamento: referencia } = await prepararAgendamento(outraPessoa.id, new Date(agora + HORA));
+    const inicio = new Date(+referencia.inicio + HORA);
+    const r = await executarFerramenta("agendar", {
+      servico_id: referencia.servicoId, barbeiro_id: referencia.barbeiroId, data: dataLocal(inicio, cfg.fuso),
+      horario: minParaHhmm(minutosLocal(inicio, cfg.fuso)), usar_premio_roleta: true,
+    }, { conversaId: conversa.id, telefone: c.telefone, nomePerfil: null });
+    expect(r).toMatchObject({ texto: expect.stringContaining("valor do atendimento antes do prêmio") });
+    const horario = await lerJornada(jogadaId);
+    expect(horario.agendamentoId).toBeTruthy();
+    expect(await db.premioGanho.findFirst({ where: { jogadaId }, select: { agendamentoId: true, status: true } }))
+      .toEqual({ agendamentoId: horario.agendamentoId, status: "RESERVADO" });
+  });
+
+  it("abre o primeiro contato oficial em três balões e espera todos os modelos", async () => {
+    vi.stubEnv("ROLETA_DIVULGACAO_ATIVA", "true");
+    vi.stubEnv("AMBIENTE", "teste");
+    vi.stubEnv("WHATSAPP_PROVIDER", "cloud");
+    vi.stubEnv("WHATSAPP_TOKEN", "fixture-sem-rede");
+    vi.stubEnv("WHATSAPP_PHONE_NUMBER_ID", "123456789");
+    vi.stubEnv("WHATSAPP_TEMPLATE_ROLETA_APRESENTACAO", "retomada_apresentacao");
+    vi.stubEnv("WHATSAPP_TEMPLATE_ROLETA_PREMIO", "retomada_premio");
+    vi.stubEnv("WHATSAPP_TEMPLATE_ROLETA_AJUDA", "");
+    const transporte = vi.fn<typeof fetch>().mockImplementation(async () =>
+      Response.json({ messages: [{ id: `wamid.${randomUUID()}` }] }));
+    vi.stubGlobal("fetch", transporte);
+    try {
+      const c = await cliente();
+      const jogadaId = await girar(c.id);
+      await db.divulgacaoRoleta.create({ data: { clienteId: c.id, jogadaId, origem: "BLACK", permiteAjuda: true } });
+      await envelhecerGiro(jogadaId);
+      const cfg = await configuracao(), agora = Date.now(), opcoes = { clienteIds: [c.id] };
+      await registrarAbandonosRoleta(agora, opcoes);
+      expect(await rodarNudgesRoleta(agora, cfg, opcoes)).toBe(0);
+      expect(await lerJornada(jogadaId)).toMatchObject({ nudgeTentadoEm: null });
+      expect(transporte).not.toHaveBeenCalled();
+      vi.stubEnv("WHATSAPP_TEMPLATE_ROLETA_AJUDA", "retomada_ajuda");
+      expect(await rodarNudgesRoleta(agora, cfg, opcoes)).toBe(1);
+      expect(transporte).toHaveBeenCalledTimes(3);
+      expect(transporte.mock.calls.map(([, req]) => JSON.parse(String(req?.body)))).toEqual(
+        ["retomada_apresentacao", "retomada_premio", "retomada_ajuda"].map(name => expect.objectContaining({
+          type: "template", to: c.telefone, template: { name, language: { code: "pt_BR" } },
+        })),
+      );
+      expect(await falas(c.telefone)).toEqual(BALOES_RETOMADA_ROLETA);
+    } finally {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Rede bloqueada no teste")));
+    }
+  });
+
+  it("interrompe os balões pendentes e identifica resposta antes da pergunta", async () => {
+    vi.stubEnv("ROLETA_DIVULGACAO_ATIVA", "true");
+    vi.stubEnv("AMBIENTE", "teste");
+    vi.stubEnv("WHATSAPP_PROVIDER", "cloud");
+    vi.stubEnv("WHATSAPP_TOKEN", "fixture-sem-rede");
+    vi.stubEnv("WHATSAPP_PHONE_NUMBER_ID", "123456789");
+    vi.stubEnv("WHATSAPP_TEMPLATE_ROLETA_APRESENTACAO", "retomada_apresentacao");
+    vi.stubEnv("WHATSAPP_TEMPLATE_ROLETA_PREMIO", "retomada_premio");
+    vi.stubEnv("WHATSAPP_TEMPLATE_ROLETA_AJUDA", "retomada_ajuda");
+    const transporte = vi.fn(async () => Response.json({ messages: [{ id: `wamid.${randomUUID()}` }] }));
+    vi.stubGlobal("fetch", transporte);
+    try {
+      const c = await cliente();
+      const jogadaId = await girar(c.id);
+      await db.divulgacaoRoleta.create({ data: { clienteId: c.id, jogadaId, origem: "RADIO", permiteAjuda: true } });
+      await envelhecerGiro(jogadaId);
+      const cfg = await configuracao(), agora = Date.now(), opcoes = { clienteIds: [c.id] };
+      await registrarAbandonosRoleta(agora, opcoes);
+      const retomada = rodarNudgesRoleta(agora, cfg, opcoes);
+      await vi.waitFor(async () => expect((await lerJornada(jogadaId)).nudgeEnviadoEm).not.toBeNull());
+      const entrada = (await registrarEntrada({ telefone: c.telefone, texto: "Oi", wamid: randomUUID() }))!;
+      expect(await registrarEntradaJornadaRoleta(entrada, "Oi", false)).toEqual({
+        tipo: "NUDGE", jogadaId, divulgacao: true, antesDaPergunta: true,
+      });
+      expect(await retomada).toBe(1);
+      expect(await rodarNudgesRoleta(Date.now(), cfg, opcoes)).toBe(0);
+      expect(transporte).toHaveBeenCalledOnce();
+      expect(await falas(c.telefone)).toEqual([BALOES_RETOMADA_ROLETA[0]]);
+    } finally {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Rede bloqueada no teste")));
+    }
+  });
+
+  it("não aborda um ganhador da campanha que dispensou ajuda ou já conversou recentemente", async () => {
+    vi.stubEnv("ROLETA_DIVULGACAO_ATIVA", "true");
+    const pessoas = await Promise.all([cliente(), cliente()]);
+    const jogadas = await Promise.all(pessoas.map(c => girar(c.id)));
+    await Promise.all(pessoas.map((c, i) => db.divulgacaoRoleta.create({
+      data: { clienteId: c.id, jogadaId: jogadas[i], origem: "RADIO", permiteAjuda: i === 1 },
+    })));
+    await Promise.all(jogadas.map(envelhecerGiro));
+    await registrarEntrada({ telefone: pessoas[1].telefone, texto: "Quero ver os horários", wamid: randomUUID() });
+    const cfg = await configuracao(), agora = Date.now(), opcoes = { clienteIds: pessoas.map(c => c.id) };
+    await registrarAbandonosRoleta(agora, opcoes);
+    expect(await rodarNudgesRoleta(agora, cfg, opcoes)).toBe(0);
+    expect(await Promise.all(pessoas.map(c => falas(c.telefone)))).toEqual([[], []]);
   });
 
   it("reserva direta de um ganhador filtra abandono sem exigir nudge", async () => {

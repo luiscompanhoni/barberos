@@ -16,11 +16,14 @@ export const GET = rota(async (req: Request) => {
   const cfg = await configuracao();
   const hoje = dataLocal(Date.now(), cfg.fuso);
   if (q.data < hoje || q.data > somarDias(hoje, cfg.janelaAgendamentoDias)) return NextResponse.json([]);
+  let ignorarUsos: string[] | undefined;
   if (q.remarcar) {
     const ag = await db.agendamento.findFirst({ where: { id: q.remarcar, clienteId: s.clienteId, adicionalDeId: null, status: { in: ["MARCADO", "CONFIRMADO"] }, inicio: { gt: new Date() } }, include: { adicionais: { where: { origem: "SITE", status: { not: "CANCELADO" } }, orderBy: { inicio: "asc" } } } });
     if (!ag) throw naoEncontrado("Agendamento");
     if (JSON.stringify([ag.servicoId, ...ag.adicionais.map(a => a.servicoId)]) !== JSON.stringify([q.servicoId, ...servicosAdicionais])) throw new ErroNegocio("Os serviços do agendamento não coincidem.", 409);
+    ignorarUsos = [ag.id, ...ag.adicionais.map(a => a.id)];
   }
-  return NextResponse.json(await horariosDisponiveis({ ...q, servicosAdicionais, paraCliente: true, ignorarAgendamentoId: q.remarcar,
+  return NextResponse.json(await horariosDisponiveis({ ...q, servicosAdicionais, paraCliente: true, agruparCortes: true, ignorarAgendamentoId: q.remarcar,
+    ...(ignorarUsos ? { ignorarUsos } : {}),
     app: { clienteId: s.clienteId, titular: { usuarioId: s.usuarioId, sessaoVersao: s.sessaoVersao ?? 0 } } }));
 });

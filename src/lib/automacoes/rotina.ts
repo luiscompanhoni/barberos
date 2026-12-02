@@ -5,7 +5,7 @@
  */
 import { rodarRetomadas } from "@/lib/convites/retomadas";
 import { lembrarHorarios } from "./lembrar-horarios";
-import { recursoPiloto } from "@/lib/whatsapp/piloto-regras";
+import { recursoPiloto, somenteAtendimentoWhatsApp } from "@/lib/whatsapp/piloto-regras";
 import { sincronizarDisponibilidadeAtendimento } from "@/lib/whatsapp/disponibilidade-atendimento";
 import { quarentenaRestauracao } from "@/lib/recuperacao/quarentena";
 import { apagarCandidaturasVencidas } from "@/lib/recrutamento/servico";
@@ -14,6 +14,7 @@ import { dataLocal, minParaHhmm, minutosLocal } from "@/lib/agenda/tempo";
 import { processarCampanhas } from "@/lib/campanhas/servico";
 import { loteAutorizadoConfigurado } from "@/lib/campanhas/lote-autorizado";
 import { db } from "@/lib/db";
+import { limparStoriesExpirados } from "@/lib/stories/servico";
 import { processarConvitesAvaliacao } from "@/lib/avaliacoes/automacao";
 import { processarRecompras } from "@/lib/recompras/rotina";
 import { gerarNotificacoes } from "@/lib/notificacoes/geracao";
@@ -35,6 +36,16 @@ const MAX_REATIVACAO_POR_RODADA = 15;
 export async function rodarAutomacoes(agora = Date.now(), opts: { clienteIds?: string[] } = {}) {
   const cont = { retomadasConvite: 0, lembretes: 0, faltas: 0, pos: 0, reativacao: 0, aniversario: 0, espera: 0, retorno: 0, indicacao: 0, campanha: 0, roletaNudge: 0, roletaUpsell: 0 };
   if (quarentenaRestauracao()) return cont;
+  if (!opts.clienteIds) await limparStoriesExpirados(new Date(agora)).catch(() => console.error("[stories] Falha na limpeza de jornadas."));
+  // Push tem consentimento próprio e continua funcionando com o WhatsApp pausado ou em piloto.
+  try {
+    const usuarios = opts.clienteIds
+      ? await db.usuario.findMany({ where: { cliente: { id: { in: opts.clienteIds } } }, select: { id: true } })
+      : undefined;
+    await gerarNotificacoes(new Date(agora), opts);
+    await processarPush(new Date(agora), { ...(usuarios ? { usuarioIds: usuarios.map(u => u.id) } : {}) });
+  } catch { console.error("[notificacoes] Falha na rotina de avisos do aplicativo."); }
+  if (somenteAtendimentoWhatsApp()) return cont;
   await registrarAbandonosRoleta(agora, opts).catch(() => console.error("[roleta] Falha ao medir jornadas sem continuidade."));
   if (process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") {
     if (loteAutorizadoConfigurado()) cont.campanha = await processarCampanhas(agora, opts);
@@ -50,15 +61,6 @@ export async function rodarAutomacoes(agora = Date.now(), opts: { clienteIds?: s
     if (comercial && process.env.WHATSAPP_CAMPANHAS_MANUAIS_ATIVAS === "true") cont.campanha = await processarCampanhas(agora, opts);
     return cont;
   }
-
-  // O canal do aplicativo tem preferências próprias; uma falha não interrompe os canais existentes.
-  try {
-    const usuarios = opts.clienteIds
-      ? await db.usuario.findMany({ where: { cliente: { id: { in: opts.clienteIds } } }, select: { id: true } })
-      : undefined;
-    await gerarNotificacoes(new Date(agora), opts);
-    await processarPush(new Date(agora), { ...(usuarios ? { usuarioIds: usuarios.map(u => u.id) } : {}) });
-  } catch { console.error("[notificacoes] Falha na rotina de avisos do aplicativo."); }
 
   // Vaga que abriu e premio de indicacao nao esperam o horario comercial das outras mensagens.
   cont.espera = await processarEsperas(agora, opts);
@@ -179,7 +181,12 @@ export function agendarAutomacoes() {
     rodando = true;
     try {
       await sincronizarDisponibilidadeAtendimento();
+      await (await import("@/lib/whatsapp/equipe/avisos")).expirarComandosEquipe().catch(() => console.error("[whatsapp equipe] falha ao encerrar comandos vencidos"));
       const r = await rodarAutomacoes();
+      await (await import("@/lib/checklist/dezembro-rotina")).rodarChecklistDezembro().catch(() => {
+        console.error("[checklist] Falhou o lembrete interno de dezembro.");
+      });
+      if (somenteAtendimentoWhatsApp()) return;
       if (process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") return;
       // Checklist da equipe (lista da manha e resumo da noite).
       const ck = await (await import("@/lib/checklist/servico")).rodarChecklist().catch((e) => {

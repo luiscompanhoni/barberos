@@ -11,6 +11,8 @@ import { resumoComanda } from "@/lib/comandas/regras";
 import { conferirNovoTotal } from "@/lib/comandas/total-reservado";
 import { avisarComanda } from "@/lib/comandas/servico";
 import { db } from "@/lib/db";
+import { PREMIO_ASSINATURA_DIVULGACAO, ROTULO_ASSINATURA_DIVULGACAO } from "./assinatura-divulgacao";
+import { FICHA_INDIVIDUAL_DIVULGACAO } from "./divulgacao-config";
 import { ErroNegocio, naoEncontrado } from "@/lib/erros";
 import { premioParaCliente } from "./motor";
 import { premioFinanceiro } from "./tipos";
@@ -108,7 +110,13 @@ export async function validarPremio(s: Sessao, premioId: string, d: { comandaId?
     // Cancelar a comanda também segue comanda → prêmio. Não inverter essa ordem.
     if (d.comandaId) await tx.$queryRaw`SELECT 1 FROM comandas WHERE id = ${d.comandaId} FOR UPDATE`;
     await tx.$queryRaw`SELECT 1 FROM premios_ganhos WHERE id = ${premioId} FOR UPDATE`;
-    const p = await tx.premioGanho.findUnique({ where: { id: premioId } });
+    const p = await tx.premioGanho.findUnique({
+      where: { id: premioId },
+      include: { jogada: { select: {
+        divulgacaoRoleta: { select: { clienteId: true } }, bonusDaDivulgacao: { select: { clienteId: true } },
+        ficha: { select: { origem: true, referencia: true } },
+      } } },
+    });
     if (!p) throw naoEncontrado("Prêmio");
     if (d.codigo && normalizarCodigo(d.codigo) !== p.codigo) throw new ErroNegocio("O código não confere com esse prêmio.", 422, "codigo");
     if (p.tipo === "CREDITO") throw new ErroNegocio("Prêmio em dinheiro já está no saldo do cliente: use o saldo na comanda.", 409, "credito");
@@ -117,6 +125,18 @@ export async function validarPremio(s: Sessao, premioId: string, d: { comandaId?
     // Reservado vale ate o dia do horario; disponivel, ate a validade.
     if (p.status === "EXPIRADO" || (p.status === "DISPONIVEL" && p.expiraEm && p.expiraEm < new Date())) {
       throw new ErroNegocio("Esse prêmio venceu.", 409, "expirado");
+    }
+
+    const ficha = p.jogada?.ficha;
+    const individual = ficha?.origem === FICHA_INDIVIDUAL_DIVULGACAO.origem && ficha.referencia === FICHA_INDIVIDUAL_DIVULGACAO.referencia;
+    const assinaturaDaRoleta = p.premioId === PREMIO_ASSINATURA_DIVULGACAO && p.rotulo === ROTULO_ASSINATURA_DIVULGACAO;
+    if (p.jogada?.divulgacaoRoleta || p.jogada?.bonusDaDivulgacao || individual || assinaturaDaRoleta) {
+      const atendimento = p.agendamentoId && await tx.agendamento.findFirst({
+        where: { id: p.agendamentoId, clienteId: p.clienteId, status: { in: ["CHEGOU", "EM_ATENDIMENTO", "CONCLUIDO"] },
+          ...(d.comandaId ? { itemComanda: { comandaId: d.comandaId } } : {}) },
+        select: { id: true },
+      });
+      if (!atendimento) throw new ErroNegocio("Use o prêmio junto do atendimento vinculado, após registrar a chegada.", 409, "premio_atendimento");
     }
 
     let desconto = 0;

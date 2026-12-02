@@ -68,8 +68,13 @@ export default async function Privacidade() {
       </Secao>
       <Secao t="7. Cookies e armazenamento no aparelho">
         <p>
-          Usamos só o cookie necessário para manter você conectado e preferências guardadas no seu aparelho (como som dos
+          Usamos o cookie necessário para manter você conectado e preferências guardadas no seu aparelho (como som dos
           jogos). Não usamos cookies de publicidade nem de rastreamento de terceiros.
+        </p>
+        <p>
+          O <Link className="text-ouro underline" href="/c/stories">link de Stories</Link> conta aberturas sem identificar a conta.
+          Se você escolher o acompanhamento, um cookie da Black liga as telas visitadas e a abertura em modo instalado à sua
+          conta por até 30 dias. Para parar o acompanhamento, use a opção de entrar sem acompanhamento no próprio link.
         </p>
       </Secao>
       <Secao t="8. Segurança">

@@ -25,6 +25,6 @@ describe("disponibilidade ao remarcar", () => {
   });
   it("novo agendamento não ignora nenhuma reserva", async () => {
     expect((await GET(req())).status).toBe(200); expect(m.ag).not.toHaveBeenCalled();
-    expect(m.horarios).toHaveBeenCalledWith(expect.objectContaining({ ignorarAgendamentoId: undefined }));
+    expect(m.horarios).toHaveBeenCalledWith(expect.objectContaining({ ignorarAgendamentoId: undefined, agruparCortes: true }));
   });
 });

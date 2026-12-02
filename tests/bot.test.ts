@@ -75,6 +75,65 @@ describe("executarTurno", () => {
     },
   );
 
+  it.each([
+    ["Pode marcar.", 1], ["Pode marcar às 17 horas e 20 minutos.", 1],
+    ["Pode marcar às 17 horas e 25 minutos.", 0], ["Tem vaga às 17 horas e 20 minutos?", 0],
+    ["Não quero marcar.", 0],
+  ])(
+    "usa apenas a confirmação explícita transcrita para a vaga verificada: %s", async (transcricao, esperadas) => {
+      const oferta = { data: "2026-11-18", servico_id: "corte", barbeiro_id: "igor", horario: "17:20" };
+      const { modelo } = modeloRoteirizado([
+        resposta([{ type: "tool_use", id: "t1", name: "agendar", input: oferta }], "tool_use"),
+        resposta([{ type: "text", text: "Certo." }], "end_turn"),
+      ]);
+      const executor = vi.fn().mockResolvedValue({ texto: "Agendado." });
+      await executarTurno({ ...base, ctx: { ...ctx, textoEntrada: null, textoConfirmacaoReserva: transcricao }, texto: transcricao,
+        modelo, executor, historico: [
+          { role: "user", content: "Tem corte na quarta?" },
+          { role: "assistant", content: [{ type: "tool_use", id: "vaga", name: "consultar_horarios", input: oferta }] },
+          { role: "user", content: [{ type: "tool_result", tool_use_id: "vaga", content: JSON.stringify({
+            data: oferta.data, opcoes: [{ horario: oferta.horario, barbeiro_id: oferta.barbeiro_id }],
+          }) }] },
+          { role: "assistant", content: "Tem corte com Igor às 17h20. Posso marcar?" },
+        ] });
+      expect(executor).toHaveBeenCalledTimes(esperadas);
+    },
+  );
+
+  it.each([
+    ["Corte às 17:20 com teu prêmio da roleta. Posso marcar?", 1],
+    ["Corte às 17:20. Posso marcar?", 0],
+    ["Corte às 17:20 sem usar o prêmio. Posso marcar?", 0],
+  ])("só junta o prêmio ao horário com aceite da proposta %s", async (proposta, chamadas) => {
+    const vaga = { data: "2026-12-01", servico_id: "corte", barbeiro_id: "igor", horario: "17:20" };
+    const texto = "Pode marcar";
+    const { modelo } = modeloRoteirizado([
+      resposta([{ type: "tool_use", id: "t1", name: "agendar", input: { ...vaga, usar_premio_roleta: true } }], "tool_use"),
+      resposta([{ type: "text", text: "Certo." }], "end_turn"),
+    ]);
+    const executor = vi.fn().mockResolvedValue({ texto: "Agendado." });
+    await executarTurno({ ...base, ctx: { ...ctx, textoEntrada: texto }, texto, modelo, executor, historico: [
+      { role: "user", content: "Tem corte?" },
+      { role: "assistant", content: [{ type: "tool_use", id: "vaga", name: "consultar_horarios", input: vaga }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "vaga", content: JSON.stringify({
+        data: vaga.data, opcoes: [{ horario: vaga.horario, barbeiro_id: vaga.barbeiro_id }],
+      }) }] },
+      { role: "assistant", content: proposta },
+    ] });
+    expect(executor).toHaveBeenCalledTimes(chamadas);
+  });
+
+  it("reserva o esforço máximo para uma rodada ainda sem solução no WhatsApp", async () => {
+    const consultas = Array.from({ length: 4 }, (_, i) => resposta([
+      { type: "tool_use", id: "t" + i, name: "consultar_horarios", input: {} },
+    ], "tool_use"));
+    const { modelo, chamadas } = modeloRoteirizado([...consultas, resposta([{ type: "text", text: "Achei outra opção." }], "end_turn")]);
+    const executor = vi.fn().mockResolvedValue({ texto: "Vaga consultada." });
+    await executarTurno({ ...base, historico: [], texto: "Tem horário?", modelo, executor,
+      ctx: { ...ctx, transferencia: { ultimaEntradaEm: new Date(), recusaAutomaticas: false } } });
+    expect(chamadas.map(c => c.output_config?.effort)).toEqual(["low", "low", "low", "medium", "max"]);
+  });
+
   it("interrompe ferramentas se a equipe assumir enquanto o modelo responde", async () => {
     const { modelo } = modeloRoteirizado([resposta([{ type: "tool_use", id: "t1", name: "agendar", input: {} }], "tool_use")]);
     const podeContinuar = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
@@ -138,6 +197,106 @@ describe("executarTurno", () => {
     await executarTurno({ ...base, historico: [], texto: "Quero atendente", modelo, executor });
     expect(executor).toHaveBeenCalledTimes(1);
   });
+  it("rejeita transferência prematura de pedido resolvível e permite a consulta", async () => {
+    const { modelo } = modeloRoteirizado([
+      resposta([{ type: "tool_use", id: "catalogo", name: "listar_servicos", input: {} }], "tool_use"),
+      resposta([{ type: "tool_use", id: "t1", name: "chamar_atendente", input: { motivo: "agendamento" } }], "tool_use"),
+      resposta([{ type: "tool_use", id: "t2", name: "consultar_horarios", input: { data: "2026-10-01", servico_id: "s1" } }], "tool_use"),
+      resposta([{ type: "text", text: "Tem 14h." }], "end_turn"),
+    ]);
+    const executor = vi.fn().mockResolvedValue({ texto: "14h" });
+    const texto = "Quero marcar um horário para quinta.";
+    const r = await executarTurno({ ...base, historico: [], texto, modelo, executor,
+      ctx: { ...base.ctx, textoEntrada: texto, transferencia: { ultimaEntradaEm: new Date(), recusaAutomaticas: false } } });
+    expect(executor.mock.calls.map(([nome]) => nome)).toEqual(["listar_servicos", "consultar_horarios"]);
+    expect(r.passouParaHumano).toBe(false);
+    expect(r.resposta).toBe("Tem 14h.");
+  });
+  it("continua após encontrar uma vaga, mesmo se o modelo tentar encaminhar", async () => {
+    const { modelo, chamadas } = modeloRoteirizado([
+      resposta([{ type: "tool_use", id: "t1", name: "consultar_horarios", input: {} }], "tool_use"),
+      resposta([{ type: "tool_use", id: "t2", name: "chamar_atendente", input: { motivo: "retorno de consulta" } }], "tool_use"),
+      resposta([{ type: "text", text: "Tenho vaga às 17h20. Pode ser pra ti?" }], "end_turn"),
+    ]);
+    const executor = vi.fn(async (nome: string) => nome === "consultar_horarios"
+      ? { texto: '{"opcoes":[{"horario":"17:20"}]}' }
+      : { texto: "Encaminhado", passouParaHumano: true });
+    const texto = "Tem horário hoje às 17h20?";
+    const r = await executarTurno({ ...base, historico: [], texto, modelo, executor,
+      ctx: { ...base.ctx, textoEntrada: texto, transferencia: { ultimaEntradaEm: new Date(), recusaAutomaticas: false } } });
+    expect(executor.mock.calls.map(([nome]) => nome)).toEqual(["consultar_horarios"]);
+    expect(r.passouParaHumano).toBe(false);
+    expect(r.resposta).toContain("17h20");
+    expect(chamadas.every(c => c.output_config?.effort === "low")).toBe(true);
+  });
+
+  it.each(["O app fica carregando", "Quanto custa um degradê?", "Qual é o meu plano?"])("pede detalhe ou resolve no próprio chat: %s", async texto => {
+    const { modelo } = modeloRoteirizado([
+      resposta([{ type: "tool_use", id: "t1", name: "chamar_atendente", input: { motivo: "dúvida comum" } }], "tool_use"),
+      resposta([{ type: "text", text: "Consigo conferir isso por aqui." }], "end_turn"),
+    ]);
+    const executor = vi.fn(async () => ({ texto: "Transferido", passouParaHumano: true }));
+    const r = await executarTurno({ ...base, historico: [], texto, modelo, executor,
+      ctx: { ...base.ctx, textoEntrada: texto, transferencia: { ultimaEntradaEm: new Date(), recusaAutomaticas: false } } });
+    expect(executor).not.toHaveBeenCalled();
+    expect(r.resposta).toBe("Consigo conferir isso por aqui.");
+  });
+
+  it("permite encaminhar um bloqueio confirmado pelo sistema", async () => {
+    const { modelo } = modeloRoteirizado([
+      resposta([{ type: "tool_use", id: "t1", name: "link_pagamento_assinatura", input: {} }], "tool_use"),
+      resposta([{ type: "tool_use", id: "t2", name: "chamar_atendente", input: { motivo: "cobrança em conferência" } }], "tool_use"),
+    ]);
+    const executor = vi.fn(async (nome: string) => nome === "link_pagamento_assinatura"
+      ? { texto: "A fatura requer conferência.", precisaEquipe: true, erro: true }
+      : { texto: "Encaminhado", passouParaHumano: true });
+    const texto = "Me manda o link do meu plano";
+    const r = await executarTurno({ ...base, historico: [], texto, modelo, executor,
+      ctx: { ...base.ctx, textoEntrada: texto, transferencia: { ultimaEntradaEm: new Date(), recusaAutomaticas: false } } });
+    expect(executor.mock.calls.map(([nome]) => nome)).toEqual(["link_pagamento_assinatura", "chamar_atendente"]);
+    expect(r.passouParaHumano).toBe(true);
+  });
+
+  it("preserva o encaminhamento direto mesmo quando o cliente informa o assunto", async () => {
+    const { modelo } = modeloRoteirizado([
+      resposta([{ type: "tool_use", id: "t1", name: "chamar_atendente", input: { motivo: "atendimento humano" } }], "tool_use"),
+    ]);
+    const executor = vi.fn(async () => ({ texto: "Transferido", passouParaHumano: true }));
+    const texto = "Quero falar com um atendente agora, é sobre meu horário.";
+    const r = await executarTurno({ ...base, historico: [], texto, modelo, executor,
+      ctx: { ...base.ctx, textoEntrada: texto, transferencia: { ultimaEntradaEm: new Date(), recusaAutomaticas: false } } });
+    expect(r.passouParaHumano).toBe(true);
+    expect(executor).toHaveBeenCalledOnce();
+  });
+
+  it("não reexecuta uma alteração cujo resultado ficou incerto", async () => {
+    const { modelo } = modeloRoteirizado([
+      resposta([{ type: "tool_use", id: "t1", name: "agendar", input: {} }], "tool_use"),
+      resposta([{ type: "tool_use", id: "t2", name: "agendar", input: {} }], "tool_use"),
+      resposta([{ type: "tool_use", id: "t3", name: "chamar_atendente", input: { motivo: "conferir alteração" } }], "tool_use"),
+    ]);
+    const executor = vi.fn(async (nome: string) => nome === "agendar"
+      ? { texto: "Checar o resultado com a equipe.", erro: true, precisaEquipe: true }
+      : { texto: "Transferido", passouParaHumano: true });
+    const r = await executarTurno({ ...base, historico: [], texto: "Pode marcar", modelo, executor,
+      ctx: { ...base.ctx, transferencia: { ultimaEntradaEm: new Date(), recusaAutomaticas: false } } });
+    expect(executor.mock.calls.map(([nome]) => nome)).toEqual(["agendar", "chamar_atendente"]);
+    expect(r.passouParaHumano).toBe(true);
+  });
+
+  it("mantém a conversa no bot ao esgotar as tentativas sem ação ou pendência que exija equipe", async () => {
+    const { modelo } = modeloRoteirizado(Array.from({ length: 8 }, (_, i) => resposta([
+      { type: "tool_use", id: "t" + i, name: "chamar_atendente", input: { motivo: "dúvida" } },
+    ], "tool_use")));
+    const executor = vi.fn(async () => ({ texto: "Transferido", passouParaHumano: true }));
+    const texto = "Queria saber se tem vaga amanhã";
+    const r = await executarTurno({ ...base, historico: [], texto, modelo, executor,
+      ctx: { ...base.ctx, textoEntrada: texto, transferencia: { ultimaEntradaEm: new Date(), recusaAutomaticas: false } } });
+    expect(executor).not.toHaveBeenCalled();
+    expect(r.passouParaHumano).toBe(false);
+    expect(r.resposta).not.toMatch(/chamar|passar (?:pra|para) equipe/i);
+  });
+
   it("executa ferramentas e devolve o texto final", async () => {
     const { modelo, chamadas } = modeloRoteirizado([
       resposta([

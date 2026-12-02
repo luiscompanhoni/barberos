@@ -3,6 +3,7 @@ import {
   contido,
   horariosLivres,
   janelasDeTrabalho,
+  opcoesLivres,
   subtrair,
   unir,
 } from "@/lib/agenda/disponibilidade";
@@ -142,5 +143,61 @@ describe("horariosLivres", () => {
 
   it("servico maior que qualquer buraco nao gera horario", () => {
     expect(horariosLivres({ ...base, duracaoMin: 7 * 60 })).toEqual([]);
+  });
+});
+
+
+describe("oferta do app agrupada pela duração", () => {
+  const base = {
+    janelas: [{ inicio: t("09:00"), fim: t("11:00") }],
+    bloqueios: [],
+    agendamentos: [],
+    granularidadeMin: 10,
+    intervaloEntreClientesMin: 0,
+    naoAntesDe: 0,
+    agruparPorDuracao: true,
+  };
+
+  it.each([
+    [30, ["09:00", "09:30", "10:00", "10:30"]],
+    [40, ["09:00", "09:40", "10:20"]],
+  ])("agrupa as vagas de %i min sem oferecer horários sobrepostos", (duracaoMin, esperado) => {
+    expect(opcoesLivres({ ...base, duracaoMin }).map(o => hh(o.inicio))).toEqual(esperado);
+  });
+
+  it("recomeça na borda livre após o atendimento, o intervalo e a pausa", () => {
+    const vagas = opcoesLivres({
+      ...base,
+      janelas: [{ inicio: t("09:00"), fim: t("12:00") }],
+      bloqueios: [{ inicio: t("10:58"), fim: t("11:07") }],
+      agendamentos: [{ inicio: t("09:00"), fim: t("09:35") }],
+      intervaloEntreClientesMin: 10,
+      naoAntesDe: t("09:41") + 1_750,
+      duracaoMin: 30,
+    });
+    expect(vagas.map(o => hh(o.inicio))).toEqual(["09:45", "10:25", "11:07"]);
+  });
+
+  it("respeita o minuto da antecedência quando a janela está aberta", () => {
+    const vagas = opcoesLivres({ ...base, duracaoMin: 40, naoAntesDe: t("09:07") + 1_750 });
+    expect(vagas.map(o => hh(o.inicio))).toEqual(["09:08", "09:48"]);
+  });
+
+  it("recalcula a duração a cada início e mantém o único encaixe de uma janela curta", () => {
+    const vagas = opcoesLivres({
+      ...base,
+      janelas: [{ inicio: t("09:00"), fim: t("10:25") }],
+      duracaoMin: inicio => inicio < t("09:40") ? 40 : 30,
+    });
+    expect(vagas.map(o => [hh(o.inicio), o.duracaoMin])).toEqual([["09:00", 40], ["09:40", 30]]);
+  });
+
+  it("encontra a vaga se a duração reduzir antes do próximo ponto da grade geral", () => {
+    const vagas = opcoesLivres({
+      ...base,
+      janelas: [{ inicio: t("09:05"), fim: t("09:38") }],
+      duracaoMin: inicio => inicio < t("09:07") ? 40 : 30,
+    });
+    expect(vagas.map(o => hh(o.inicio))).toEqual(["09:07"]);
   });
 });

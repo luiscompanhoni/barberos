@@ -31,7 +31,7 @@ async function main() {
   let avisos = await db.notificacao.findMany({ where: { usuarioId: p.u.id, categoria: "AGENDA" } });
   ok(avisos.length === 1, "Um aviso de agenda por evento/usuário");
   ok(await notificacaoAindaRelevante(avisos[0], agora), "Aviso próprio ainda relevante");
-  ok(!JSON.stringify({ titulo: avisos[0].titulo, corpo: avisos[0].corpo }).includes(servico.nome), "Texto não expõe serviço/nome/preço");
+  ok(avisos[0].corpo.includes(servico.nome) && avisos[0].corpo.includes(p.b.nome) && avisos[0].corpo.includes("09:30"), "Lembrete informa serviço, profissional e horário local");
   ok(await db.notificacao.count({ where: { usuarioId: p.staff.id } }) === 0, "Filtro de usuário não inclui equipe de terceiros");
   await db.agendamento.update({ where: { id: a.id }, data: { status: "CANCELADO" } });
   ok(!await notificacaoAindaRelevante(avisos[0], agora), "Cancelamento invalida aviso já persistido");
@@ -58,7 +58,7 @@ async function main() {
   const avaliacao = await pessoa();
   await db.agendamento.create({ data: { clienteId: avaliacao.c.id, barbeiroId: avaliacao.b.id, servicoId: servico.id, inicio: new Date(+agora - 2 * 60 * MIN), fim: new Date(+agora - 60 * MIN), status: "CONCLUIDO", precoCentavos: 5000, origem: "SITE" } });
   ok((await gerarNotificacoes(agora, { usuarioIds: [avaliacao.u.id] })).avaliacoes === 1, "Primeira visita concluída gera convite no app sem WhatsApp");
-  const convite = await db.conviteAvaliacao.findUniqueOrThrow({ where: { clienteId: avaliacao.c.id } });
+  const convite = await db.conviteAvaliacao.findFirstOrThrow({ where: { clienteId: avaliacao.c.id, campeonatoId: null } });
   const avisoAvaliacao = await db.notificacao.findFirstOrThrow({ where: { usuarioId: avaliacao.u.id, categoria: "AVALIACAO" } });
   await db.conviteAvaliacao.update({ where: { id: convite.id }, data: { respondidaEm: agora } });
   ok(!await notificacaoAindaRelevante(avisoAvaliacao, agora), "Convite respondido deixa de aparecer");
@@ -99,7 +99,7 @@ async function main() {
   const ids = lote.map(x => x.u.id);
   for (let i = 0; i < 3; i++) await gerarNotificacoes(agora, { usuarioIds: ids, limite: 1 });
   ok(await db.notificacaoPreferencia.count({ where: { usuarioId: { in: ids }, ultimoProcessamentoEm: agora } }) === 3, "Lotes limitados alcançam todos os usuários sem starvation");
-  ok((await gerarNotificacoes(new Date("2027-07-12T02:00:00Z"), { usuarioIds: ids })).usuarios === 0, "Fuso comercial impede geração noturna");
+  ok((await gerarNotificacoes(new Date("2027-07-12T02:00:00Z"), { usuarioIds: ids })).criadas === 0, "Fora do horário comercial não gera avisos sem lembrete próximo devido");
   ok((await gerarNotificacoes(agora, { clienteIds: [] })).usuarios === 0, "Filtro vazio nunca vira consulta de todos");
   ok(await db.pushEntrega.count() === 0 && await db.mensagem.count() === 0, "Geração isolada não envia push nem WhatsApp");
   console.log(`PASS notificações geração: ${checks} verificações no banco isolado; nenhum envio externo.`);

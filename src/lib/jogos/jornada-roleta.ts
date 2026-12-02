@@ -1,9 +1,12 @@
 import type { Agendamento, Conversa, Jogada, Prisma } from "@prisma/client";
+import { BALOES_RETOMADA_ROLETA } from "@/lib/bot/roteiros-ativos";
 import { db } from "@/lib/db";
 
 export const HORA = 3_600_000;
 export const JANELA_JORNADA_ROLETA = 14 * 24 * HORA;
 export const NUDGE_ROLETA = "Ô irmão, tudo bem? Vi que tu não deu continuidade depois da roleta. Quer uma mão pra marcar?";
+const NUDGE_DIVULGACAO_LEGADO = "Oi, aqui é o Leonel da Black! Teu prêmio da roleta ainda tá disponível. Quer que eu te ajude a marcar um horário por aqui pra usar antes de vencer?";
+export const ATRASO_NUDGE_DIVULGACAO = 3 * HORA;
 export const POS_ROLETA = "Valeu por vir na Black! Quando quiser marcar o próximo corte, é só chamar aqui. 💈";
 export const UPSELL_ROLETA = "Quer já deixar teu próximo corte marcado? Se quiser, te ajudo a ver um horário.";
 
@@ -45,8 +48,24 @@ export async function vincularAgendamentoRoleta(
       data: { agendamentoId: a.id, agendouEm: a.criadoEm, lembreteEnviadoEm: null } });
     return;
   }
+  // O crédito da divulgação não tem ID de prêmio na agenda. A origem já ficou
+  // registrada na jogada. Só vincule uma reserva quando esse crédito for o prêmio.
+  const divulgacao = await tx.divulgacaoRoleta.findUnique({ where: { clienteId: a.clienteId }, select: { jogadaId: true, jogadaBonusId: true } });
+  const giros = [divulgacao?.jogadaId, divulgacao?.jogadaBonusId].filter(id => id != null);
+  if (giros.length) {
+    const credito = await tx.jornadaRoleta.findFirst({ where: { jogadaId: { in: giros },
+      ganhouEm: { lte: a.criadoEm }, compareceuEm: null,
+      jogada: { premios: { some: { tipo: "CREDITO", expiraEm: { gte: a.inicio } } } },
+      OR: [{ agendamentoId: null }, { agendamento: { status: { in: ["CANCELADO", "FALTOU"] } } }],
+    }, orderBy: { ganhouEm: "asc" }, select: { jogadaId: true } });
+    if (credito) {
+      await tx.jornadaRoleta.update({ where: { jogadaId: credito.jogadaId }, data: { agendamentoId: a.id, agendouEm: a.criadoEm, lembreteEnviadoEm: null } });
+      return;
+    }
+  }
   const candidatas = await tx.jornadaRoleta.findMany({ where: {
-    clienteId: a.clienteId, ganhouEm: { gt: new Date(+a.criadoEm - JANELA_JORNADA_ROLETA), lte: a.criadoEm },
+    clienteId: a.clienteId, jogada: { divulgacaoRoleta: null, bonusDaDivulgacao: null },
+    ganhouEm: { gt: new Date(+a.criadoEm - JANELA_JORNADA_ROLETA), lte: a.criadoEm },
   }, take: 2, select: { jogadaId: true, agendouEm: true } });
   if (candidatas.length !== 1 || candidatas[0].agendouEm) return;
   await tx.jornadaRoleta.updateMany({ where: { jogadaId: candidatas[0].jogadaId, agendouEm: null, agendamentoId: null },
@@ -75,7 +94,7 @@ const normalizar = (texto: string) => texto.trim().toLowerCase().normalize("NFD"
 /** Executar depois de registrar entrada; a chave do webhook já eliminou duplicatas. */
 export async function registrarEntradaJornadaRoleta(
   c: Pick<Conversa, "id" | "clienteId" | "ultimaEntradaEm" | "recusaAutomaticas">, texto: string | null, optOut: boolean,
-): Promise<{ tipo: "NUDGE" | "UPSELL"; jogadaId: string } | null> {
+): Promise<{ tipo: "NUDGE" | "UPSELL"; jogadaId: string; divulgacao?: true; antesDaPergunta?: true } | null> {
   if (!c.clienteId || !c.ultimaEntradaEm || c.recusaAutomaticas || optOut) return null;
   const ate = c.ultimaEntradaEm;
   const aviso = await db.mensagem.findFirst({ where: {
@@ -84,7 +103,10 @@ export async function registrarEntradaJornadaRoleta(
   }, orderBy: [{ criadoEm: "desc" }, { id: "desc" }], select: { autor: true, texto: true, criadoEm: true } });
   if (aviso?.autor !== "SISTEMA") return null;
   const upsell = aviso.texto === UPSELL_ROLETA;
-  if (!upsell && aviso.texto !== NUDGE_ROLETA) return null;
+  const etapa = BALOES_RETOMADA_ROLETA.findIndex(balao => balao === aviso.texto);
+  const divulgacao = etapa >= 0 || aviso.texto === NUDGE_DIVULGACAO_LEGADO;
+  const antesDaPergunta = etapa >= 0 && etapa < BALOES_RETOMADA_ROLETA.length - 1;
+  if (!upsell && !divulgacao && aviso.texto !== NUDGE_ROLETA) return null;
   const aceitou = /^(?:sim(?:,? (?:quero|pode marcar))?|pode (?:ser|marcar)|quero(?: marcar| deixar o proximo marcado)?)$/;
   if (upsell && (!texto || !aceitou.test(normalizar(texto)))) return null;
   const campoEnvio = upsell ? "upsellEnviadoEm" : "nudgeEnviadoEm";
@@ -96,5 +118,5 @@ export async function registrarEntradaJornadaRoleta(
   const registro = await db.jornadaRoleta.updateMany({
     where: { jogadaId: j.jogadaId, [campoEntrada]: null }, data: { [campoEntrada]: ate },
   });
-  return registro.count ? { tipo: upsell ? "UPSELL" : "NUDGE", jogadaId: j.jogadaId } : null;
+  return registro.count ? { tipo: upsell ? "UPSELL" : "NUDGE", jogadaId: j.jogadaId, ...(divulgacao ? { divulgacao: true } : {}), ...(antesDaPergunta ? { antesDaPergunta: true } : {}) } : null;
 }

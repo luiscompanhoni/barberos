@@ -4,8 +4,10 @@ import { useState } from "react";
 import { CheckCircle2, Circle } from "lucide-react";
 import { ProgressoNivel, SeloNivel, type Nivel } from "./SeloNivel";
 import { FotosTarefa } from "./FotosTarefa";
+import { RetornoDezembro } from "./RetornoDezembro";
+import type { RetornoChecklist } from "@/lib/checklist/dezembro-regras";
 
-type Item = { id: string; titulo: string; horario: string | null; feito: boolean; pontos: number; avaliacao: "VALIDADO" | "RE" | null; motivoRe: string | null; fotos: number };
+type Item = { id: string; titulo: string; horario: string | null; feito: boolean; pontos: number; avaliacao: "VALIDADO" | "RE" | null; motivoRe: string | null; fotos: number; dezembro?: boolean; retorno?: RetornoChecklist | null };
 type Pontos = { pontos: number; nivel: Nivel; proximo: Nivel | null; faltam: number; percentual: number };
 
 function Status({ i }: { i: Item }) {
@@ -25,7 +27,7 @@ export function ChecklistPublico({ token, nome, data, itens: inicial, pontos }: 
     if (i.avaliacao === "VALIDADO") return setErro("Essa tarefa já foi validada pelo gerente.");
     setErro("");
     // Marcar de novo depois de uma re volta para "aguardando validacao".
-    setItens((xs) => xs.map((x) => (x.id === i.id ? { ...x, feito, avaliacao: null, motivoRe: null } : x)));
+    setItens((xs) => xs.map((x) => (x.id === i.id ? { ...x, feito, avaliacao: null, motivoRe: null, retorno: feito ? null : x.retorno } : x)));
     const r = await fetch(`/api/checklist/t/${token}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ itemId: i.id, feito }) }).catch(() => null);
     if (!r?.ok) {
       setItens((xs) => xs.map((x) => (x.id === i.id ? i : x)));
@@ -61,6 +63,8 @@ export function ChecklistPublico({ token, nome, data, itens: inicial, pontos }: 
               </span>
             </button>
             <FotosTarefa itemId={i.id} token={token} quantidade={i.fotos} validada={i.avaliacao === "VALIDADO"} />
+            {i.dezembro && !i.feito && <RetornoDezembro token={token} itemId={i.id} retorno={i.retorno ?? null}
+              onSalvar={retorno => setItens(xs => xs.map(x => x.id === i.id ? { ...x, retorno } : x))} />}
           </li>
         ))}
       </ul>

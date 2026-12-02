@@ -28,6 +28,7 @@ export type NovoAgendamento = {
 };
 
 export type AlteracaoAgendamento = {
+  clienteId?: string;
   inicio?: Date;
   fim?: Date;
   barbeiroId?: string;

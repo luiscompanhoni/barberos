@@ -28,11 +28,13 @@ export type Jogar = () => Promise<JogadaCliente>;
  * `jogoId` do jogo; `jogar` opcional substitui a chamada padrao (ex.: link da campanha, sem login);
  * `revelarNoServidor` = false quando nao ha sessao (campanha).
  */
-export function useJogada(jogoId: string, o: { jogar?: Jogar; revelarNoServidor?: boolean } = {}) {
+export function useJogada(jogoId: string, o: { jogar?: Jogar; revelarNoServidor?: boolean; estreia?: boolean } = {}) {
   const [jogada, setJogada] = useState<JogadaCliente | null>(null);
   const [pedindo, setPedindo] = useState(false);
   const [erro, setErro] = useState("");
   const ocupado = useRef(false);
+  const chaveEmUso = useRef<string | null>(null);
+  const aviso = useRef<{ id: string; envio: Promise<void> } | null>(null);
 
   const pedir = useCallback(async (): Promise<JogadaCliente | null> => {
     if (ocupado.current) return null; // clique repetido: ignora
@@ -40,12 +42,17 @@ export function useJogada(jogoId: string, o: { jogar?: Jogar; revelarNoServidor?
     som.destravar();
     setErro("");
     setPedindo(true);
-    const chave = lerChave(jogoId) ?? novaChave();
-    gravarChave(jogoId, chave);
+    // Campanhas usam o token do convite no servidor e não compartilham a chave da área do cliente.
+    // A estreia acontece uma vez por jogo e conta. A mesma chave vale em qualquer aba ou aparelho.
+    const chave = o.jogar ? null : o.estreia ? `estreia-${jogoId}` : chaveEmUso.current ?? lerChave(jogoId) ?? novaChave();
+    if (chave && !o.estreia) {
+      chaveEmUso.current = chave;
+      gravarChave(jogoId, chave);
+    }
     try {
       for (let tentativa = 0; ; tentativa++) {
         try {
-          const j = o.jogar ? await o.jogar() : await api<JogadaCliente>(`/api/cliente/jogos/${jogoId}/jogar`, { method: "POST", body: { chave } });
+          const j = o.jogar ? await o.jogar() : await api<JogadaCliente>(`/api/cliente/jogos/${jogoId}/jogar`, { method: "POST", body: { chave, estreia: o.estreia === true } });
           setJogada(j);
           return j;
         } catch (e) {
@@ -55,8 +62,11 @@ export function useJogada(jogoId: string, o: { jogar?: Jogar; revelarNoServidor?
         }
       }
     } catch (e) {
-      if (e instanceof ErroApi) gravarChave(jogoId, null);
-      setErro(e instanceof ErroApi ? e.message : "A conexão caiu. Seu prêmio fica guardado: tente de novo ou volte em instantes.");
+      if (chave && e instanceof ErroApi && e.codigo === "chave") {
+        chaveEmUso.current = null;
+        gravarChave(jogoId, null);
+      }
+      setErro(e instanceof ErroApi ? e.message : "A conexão caiu. Tente de novo para continuar a mesma jogada.");
       return null;
     } finally {
       setPedindo(false);
@@ -65,13 +75,22 @@ export function useJogada(jogoId: string, o: { jogar?: Jogar; revelarNoServidor?
   }, [jogoId, o]);
 
   /** Retoma uma jogada que o servidor devolveu como pendente (pagina atualizada no meio da animacao). */
-  const retomar = useCallback((j: JogadaCliente) => { setJogada(j); }, []);
+  const retomar = useCallback((j: JogadaCliente) => {
+    if (!o.jogar) chaveEmUso.current = lerChave(jogoId);
+    setJogada(j);
+  }, [jogoId, o.jogar]);
 
   /** A animacao terminou: avisa o servidor e libera a chave. */
   const revelar = useCallback(async (j: JogadaCliente) => {
-    gravarChave(jogoId, null);
     if (o.revelarNoServidor === false) return;
-    await api(`/api/cliente/jogadas/${j.id}/revelar`, { method: "POST" }).catch(() => {});
+    if (aviso.current?.id === j.id) return aviso.current.envio;
+    if (chaveEmUso.current && chaveEmUso.current === lerChave(jogoId)) gravarChave(jogoId, null);
+    chaveEmUso.current = null;
+    const envio = api(`/api/cliente/jogadas/${j.id}/revelar`, { method: "POST" }).then(() => {}, () => {
+      if (aviso.current?.id === j.id) aviso.current = null;
+    });
+    aviso.current = { id: j.id, envio };
+    await envio;
   }, [jogoId, o.revelarNoServidor]);
 
   const limpar = useCallback(() => setJogada(null), []);

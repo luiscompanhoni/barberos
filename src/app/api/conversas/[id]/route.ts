@@ -9,6 +9,7 @@ import { comPreferenciaDaConversa } from "@/lib/whatsapp/conversas";
 import { auditar } from "@/lib/auditoria";
 import { exigirOrigemAutenticacao } from "@/lib/auth/http-cliente";
 import { dentroJanelaInstagram, instagramEmSimulacao } from "@/lib/instagram/canal";
+import { dentroJanela24h } from "@/lib/whatsapp/canal";
 
 /** Mensagens da conversa (e marca como lida). */
 export const GET = rota(async (_req: Request, ctx: RouteContext<"/api/conversas/[id]">) => {
@@ -17,20 +18,20 @@ export const GET = rota(async (_req: Request, ctx: RouteContext<"/api/conversas/
   const c = await db.conversa.findUnique({
     where: { id },
     select: {
-      id: true, telefone: true, nomePerfil: true, estado: true, conviteApp: true, recusaAutomaticas: true, ultimaEntradaEm: true, instagramIgsid: true, atualizadoEm: true, naoLidas: true,
+      id: true, telefone: true, nomePerfil: true, estado: true, conviteApp: true, recusaAutomaticas: true, ultimaEntradaEm: true, whatsappDirect: true, instagramIgsid: true, atualizadoEm: true, naoLidas: true,
       cliente: { select: { id: true, nome: true, aceitaMensagens: true } },
       instagramCliente: { select: { nome: true } },
       mensagens: { orderBy: [{ criadoEm: "desc" }, { id: "desc" }], take: 300, select: { id: true, autor: true, texto: true, erro: true, entregueEm: true, lidaEm: true, criadoEm: true } },
     },
   });
   if (!c) throw naoEncontrado("Conversa");
-  const { instagramIgsid, instagramCliente, atualizadoEm, naoLidas, ...dados } = c;
-  if (naoLidas) await db.conversa.updateMany({ where: { id, atualizadoEm, naoLidas }, data: { naoLidas: 0 } });
+  const { instagramIgsid, instagramCliente, atualizadoEm, naoLidas, whatsappDirect, ...dados } = c;
+  if (naoLidas) await db.conversa.updateMany({ where: { id, atualizadoEm, naoLidas }, data: { naoLidas: 0, atualizadoEm } });
   dados.mensagens.reverse();
   return NextResponse.json(instagramIgsid ? {
     ...dados, canal: "INSTAGRAM", telefone: null, cliente: null, nomeVinculado: instagramCliente?.nome ?? null, referenciaDirect: instagramIgsid.slice(-6),
     janelaAberta: dentroJanelaInstagram(c.ultimaEntradaEm), simulado: instagramEmSimulacao(),
-  } : { ...dados, canal: "WHATSAPP" });
+  } : { ...dados, canal: "WHATSAPP", ...(whatsappDirect && { whatsappOficial: true, janelaAberta: dentroJanela24h(c.ultimaEntradaEm) }) });
 });
 
 /** Assumir a conversa (equipe responde) ou devolver para o bot. */

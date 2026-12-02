@@ -8,8 +8,8 @@ export const hashPush = (valor: string) => createHash("sha256").update(valor).di
 export const tokenDispositivoValido = (valor?: string | null) => !!valor && /^[A-Za-z0-9_-]{43}$/.test(valor);
 
 export function categoriaPermitida(categoria: string, p: PreferenciasNotificacoes) {
-  if (categoria === "TESTE") return true;
-  const campos: Record<Exclude<CategoriaNotificacao, "TESTE">, keyof PreferenciasNotificacoes> = {
+  if (categoria === "TESTE" || categoria === "REMARCACAO_EQUIPE") return true;
+  const campos: Record<Exclude<CategoriaNotificacao, "TESTE" | "REMARCACAO_EQUIPE">, keyof PreferenciasNotificacoes> = {
     AGENDA: "agenda", AVALIACAO: "avaliacoes", RECOMPRA: "recompra", EQUIPE: "equipe",
   };
   return categoria in campos ? p[campos[categoria as keyof typeof campos]] : false;
@@ -46,7 +46,7 @@ export function hrefNotificacaoValido(href: string) {
   if (href.length > 500 || !href.startsWith("/") || href.startsWith("//") || /[\\\r\n]|%2f|%5c/i.test(href)) return false;
   try {
     const u = new URL(href, "https://barberos.invalid");
-    return u.origin === "https://barberos.invalid" && ["/c", "/meu-dia", "/minha-agenda", "/desempenho", "/reunioes", "/notificacoes"].some((p) => u.pathname === p || u.pathname.startsWith(`${p}/`));
+    return u.origin === "https://barberos.invalid" && ["/c", "/meu-dia", "/minha-agenda", "/recepcao", "/desempenho", "/reunioes", "/notificacoes"].some((p) => u.pathname === p || u.pathname.startsWith(`${p}/`));
   } catch { return false; }
 }
 

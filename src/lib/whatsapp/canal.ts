@@ -10,13 +10,16 @@ import { linkPublicoApp } from "@/lib/convites/link";
 import type { Conversa } from "@prisma/client";
 import { campanhaConferida, loteAutorizadoConfirmado, loteAutorizadoDisponivel } from "@/lib/campanhas/lote-autorizado";
 import { aberturaReativacao } from "@/lib/automacoes/regras";
+import { reservarChecklistDezembro } from "@/lib/checklist/dezembro-envio";
 import { db } from "@/lib/db";
 import { reservarEnvioPiloto } from "./piloto";
-import { telefonePiloto } from "./piloto-regras";
+import { somenteAtendimentoWhatsApp, telefonePiloto } from "./piloto-regras";
+import { exigirPrazoDeEnvio } from "./prazo-envio";
 import { textoParametroTemplate } from "./template-parametro";
 import { ehHomologacao } from "@/lib/ambiente";
 import { enviarTextoEvolution } from "./evolution";
 import { credenciaisOficial } from "./oficial";
+import { configuracaoWhatsAppDirect } from "./direct";
 import { envioTesteEquipe, testeEquipeAtivo } from "./teste-equipe";
 import { telefoneCanonico } from "./webhook";
 
@@ -46,49 +49,87 @@ export function dentroJanela24h(ultimaEntradaEm: Date | null) {
   return tempo >= 0 && tempo < 24 * 3_600_000;
 }
 
-async function configCloud() {
-  const c = await credenciaisOficial();
+async function configCloud(direct: boolean) {
+  const c = direct ? configuracaoWhatsAppDirect() : await credenciaisOficial();
   if (!c) throw new Error("API oficial sem número: conecte em WhatsApp no painel ou preencha WHATSAPP_TOKEN e WHATSAPP_PHONE_NUMBER_ID.");
   const versao = process.env.WHATSAPP_API_VERSION ?? "v23.0";
   return { token: c.token, url: `https://graph.facebook.com/${versao}/${c.phoneId}/messages` };
 }
 
-async function postarCloud(corpo: Record<string, unknown>): Promise<ResultadoEnvio> {
-  const { token, url } = await configCloud();
-  const r = await fetch(url, {
+async function postarCloud(corpo: Record<string, unknown>, direct = false): Promise<ResultadoEnvio> {
+  const { token, url } = await configCloud(direct);
+  const requisicao = {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", ...corpo }),
     signal: AbortSignal.timeout(30_000),
-  });
+  };
+  exigirPrazoDeEnvio();
+  const r = await fetch(url, requisicao);
   const json = (await r.json().catch(() => ({}))) as { messages?: { id: string }[]; error?: { message?: string } };
   if (!r.ok) throw new Error(`WhatsApp ${r.status}: ${json.error?.message ?? "erro desconhecido"}`);
-  return { wamid: json.messages?.[0]?.id ?? null };
+  const wamid = json.messages?.[0]?.id ?? null;
+  if (direct && !wamid) throw new Error("A Meta não confirmou o envio pelo número oficial.");
+  return { wamid };
 }
 
 /**
  * `digitandoMs`: pausa antes de entregar (resposta do bot em bolhas). Na Evolution aparece
  * "digitando..."; na API oficial so espera; no simulador nao espera (testes rapidos).
  */
-export async function enviarTexto(para: string, texto: string, digitandoMs = 0, origem = "PADRAO", previaRoleta = false): Promise<ResultadoEnvio> {
+export async function enviarTexto(para: string, texto: string, digitandoMs = 0, origem = "PADRAO", previaRoleta = false, direct = false): Promise<ResultadoEnvio> {
+  if (direct && origem !== "ATENDIMENTO") throw new Error("A linha oficial está liberada somente para atendimento.");
+  if (somenteAtendimentoWhatsApp() && origem !== "ATENDIMENTO") throw new Error("WhatsApp liberado somente para atendimento.");
   const teste = await envioTesteEquipe(para, origem);
   if ((testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") && !teste) throw new Error("Envios de mensagens bloqueados nesta publicação.");
   await reservarEnvioPiloto(para, origem);
-  return entregarTexto(para, texto, digitandoMs, previaRoleta);
+  return entregarTexto(para, texto, digitandoMs, previaRoleta, direct);
 }
 
-async function entregarTexto(para: string, texto: string, digitandoMs = 0, previaRoleta = false): Promise<ResultadoEnvio> {
-  const p = provedorWhatsApp();
+async function entregarTexto(para: string, texto: string, digitandoMs = 0, previaRoleta = false, direct = false): Promise<ResultadoEnvio> {
+  const p = direct ? "cloud" : provedorWhatsApp();
   if (p === "simulador") return { wamid: null };
   if (p === "evolution") return previaRoleta
     ? enviarTextoEvolution(para, texto, digitandoMs, true)
     : enviarTextoEvolution(para, texto, digitandoMs);
   if (digitandoMs > 0) await new Promise((r) => setTimeout(r, digitandoMs));
-  return postarCloud({ to: para, type: "text", text: { preview_url: linkPublicoApp(texto), body: texto.slice(0, 4096) } });
+  return postarCloud({ to: para, type: "text", text: { preview_url: linkPublicoApp(texto), body: texto.slice(0, 4096) } }, direct);
+}
+
+export async function enviarAvisoEquipeCampeonato(reserva: string, para: string, texto: string, modelo?: TemplateWhatsApp) {
+  const provedor = provedorWhatsApp();
+  if (provedor === "cloud" && !modelo) throw new Error("Modelo do aviso à equipe não configurado.");
+  await reservarEnvioPiloto(para, "CAMPEONATO", reserva);
+  let estado = "FALHA";
+  try {
+    const resultado = provedor === "cloud" && modelo ? await entregarTemplate(para, modelo) : await entregarTexto(para, texto);
+    estado = provedor === "simulador" ? "SIMULADO" : resultado.wamid ? "ENVIADO" : "PENDENTE";
+    return resultado;
+  } finally {
+    // Só a chamada que consumiu a reserva pode gravar o resultado.
+    await db.campeonatoEnvio.updateMany({ where: { id: reserva, estado: "ENVIANDO" }, data: { estado } });
+  }
+}
+
+/** Este envio é construído pelo cadastro da equipe. A chamada não aceita número nem texto livres. */
+export async function enviarAvisoChecklistDezembro(pessoaId: string, agora: Date) {
+  if (provedorWhatsApp() !== "evolution") return false;
+  const aviso = await reservarChecklistDezembro(pessoaId, agora);
+  if (!aviso) return false;
+  let ok = false;
+  try {
+    ok = !!(await entregarTexto(aviso.telefone, aviso.texto)).wamid;
+    return ok;
+  } catch {
+    return false;
+  } finally {
+    await db.checklistEnvio.update({ where: { id: aviso.id }, data: { ok, erro: ok ? null : "Envio não confirmado" } });
+  }
 }
 
 /** O desbloqueio vale somente para um envio já reservado da lista conferida. */
 export async function enviarTextoLoteAutorizado(envioId: string, conversa: Conversa, texto: string, etapa: 0 | 1) {
+  if (somenteAtendimentoWhatsApp()) throw new Error("WhatsApp liberado somente para atendimento.");
   const autorizado = await loteAutorizadoDisponivel();
   const envio = autorizado && await db.campanhaEnvio.findUnique({
     where: { id: envioId }, include: { campanha: true, mensagem: true, cliente: { select: { telefone: true, nome: true, aceitaMensagens: true, excluidoEm: true } } },
@@ -110,6 +151,7 @@ export async function enviarTextoLoteAutorizado(envioId: string, conversa: Conve
 }
 
 export async function enviarTemplate(para: string, t: TemplateWhatsApp, origem: "TEMPLATE" | "CAMPANHA" | "PAGAMENTO_CONFIRMADO" = "TEMPLATE"): Promise<ResultadoEnvio> {
+  if (somenteAtendimentoWhatsApp()) throw new Error("WhatsApp liberado somente para atendimento.");
   if (testeEquipeAtivo()) throw new Error("Templates bloqueados durante o teste da equipe.");
   if (process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") throw new Error("Envios de mensagens bloqueados nesta publicação.");
   await reservarEnvioPiloto(para, origem);

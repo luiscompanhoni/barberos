@@ -305,6 +305,8 @@ model Configuracao {
   maxAgendamentosCliente Int     @default(2)
   endereco               String?
   botAtivo               Boolean @default(true)
+  agendaNatalBarbeiroId  String?
+  agendaNatalServicoId   String?
   /// Dias apos o vencimento em que o assinante ainda usa o plano sem pagar.
   toleranciaAtrasoDias   Int     @default(3)
 
@@ -405,6 +407,7 @@ model BarbeiroServico {
   barbeiroId       String
   servicoId        String
   duracaoMin       Int?
+  duracaoPlanoMin  Int?
   precoCentavos    Int?
   barbeiro         Barbeiro @relation(fields: [barbeiroId], references: [id], onDelete: Cascade)
   servico          Servico  @relation(fields: [servicoId], references: [id], onDelete: Cascade)
@@ -477,6 +480,7 @@ model Bloqueio {
 }
 
 model Cliente {
+  vendasCampeonato CampeonatoVendaPlano[]
   pedidosAgendamento PedidoAgendamento[]
   endereco           String?
   fotoDados          Bytes?
@@ -484,7 +488,7 @@ model Cliente {
   fotoVersao         Int                   @default(0)
   perfilCompletoEm   DateTime?             @db.Timestamptz(3)
   elegibilidadesMensais AvaliacaoMensalElegibilidade[]
-  conviteAvaliacao   ConviteAvaliacao?
+  convitesAvaliacao  ConviteAvaliacao[]
   ofertasRecompra    OfertaRecompra[]
   avisosRecompra     RecompraAviso[]
   id                 String                @id @default(cuid())
@@ -524,14 +528,33 @@ model Cliente {
   lembreteAgendamento LembreteAgendamento?
   beneficios         Beneficio[]
   antecipados        PagamentoAntecipado[]
+  estreiaJogos        EstreiaJogos?
   fichasJogo         FichaJogo[]
   jogadas            Jogada[]
   premiosGanhos      PremioGanho[]
   linksPagamento     LinkPagamento[]
   enviosCampanha     CampanhaEnvio[]
   jornadasRoleta     JornadaRoleta[]
+  divulgacaoRoleta   DivulgacaoRoleta?
+  visitasStories     StoriesVisita[]
 
   @@map("clientes")
+}
+
+/// Entrada no link dos Stories. Vínculo e percurso só após escolha do cliente.
+model StoriesVisita {
+  id             String    @id @db.Uuid
+  criadoEm       DateTime  @default(now()) @db.Timestamptz(3)
+  consentiuEm    DateTime? @db.Timestamptz(3)
+  clienteId      String?
+  cliente        Cliente?  @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  instalouEm     DateTime? @db.Timestamptz(3)
+  ultimaVisitaEm DateTime? @db.Timestamptz(3)
+  rotas          Json      @default("[]")
+
+  @@index([criadoEm])
+  @@index([clienteId, criadoEm])
+  @@map("stories_visitas")
 }
 
 /// A exclusao "sem sobreposicao" por barbeiro e criada em SQL na migracao.
@@ -556,7 +579,8 @@ model Agendamento {
   observacao        String?
   /// Cliente aceitou qualquer barbeiro: a recepcao pode trocar sem perguntar.
   semPreferencia    Boolean              @default(false)
-  /// Coberto por assinatura (preco zero).
+  /// Coberto por assinatura. A agenda especial pode ter um adicional a pagar.
+  agendaEspecial    Boolean              @default(false)
   assinaturaId      String?
   assinatura        Assinatura?          @relation(fields: [assinaturaId], references: [id])
   itemComanda       ItemComanda?
@@ -637,6 +661,8 @@ model Conversa {
   estado          EstadoConversa @default(BOT)
   /// Última entrada do cliente que abre a janela de atendimento do canal.
   ultimaEntradaEm DateTime?      @db.Timestamptz(3)
+  /// A última entrada no WhatsApp veio pela linha oficial do Direct.
+  whatsappDirect  Boolean        @default(false)
   naoLidas        Int            @default(0)
   /// Historico da sessao atual com o Claude (append-only; reinicia apos inatividade).
   sessaoInicioEm  DateTime?      @db.Timestamptz(3)
@@ -785,6 +811,7 @@ model PlanoBarbeiro {
 }
 
 model Assinatura {
+  vendasCampeonato CampeonatoVendaPlano[]
   ofertaDezembro      OfertaDezembroAdesao?
   migracao            MigracaoAssinatura?
   reservasCredito     ReservaCreditoAssinatura[]
@@ -1285,6 +1312,7 @@ model Beneficio {
   expiraEm          DateTime?       @db.Timestamptz(3)
   /// Parte usada de um credito maior: aponta para o credito de origem (que fica com o que sobrou).
   origemBeneficioId String?
+  soAtendimento     Boolean         @default(false)
   /// Reservas ficam USADO/sem usadoEm até a cobrança ser comprovada; leitores antigos não gastam de novo.
   reservaCreditoId String?
   reservaCredito ReservaCreditoAssinatura? @relation(fields: [reservaCreditoId], references: [id], onDelete: Restrict)
@@ -1404,6 +1432,7 @@ enum Raridade {
 }
 
 enum OrigemJogada {
+  ESTREIA
   AVALIACAO
   ATENDIMENTO
   GRATIS
@@ -1502,6 +1531,18 @@ model JogoPremio {
   @@map("jogo_premios")
 }
 
+/// Guarda a escolha do jogo premiado durante a estreia de uma conta.
+model EstreiaJogos {
+  clienteId     String    @id
+  cliente       Cliente   @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  jogoPremiadoId String
+  cadastroEm    DateTime  @db.Timestamptz(3)
+  inicioEm      DateTime  @default(now()) @db.Timestamptz(3)
+  concluidaEm   DateTime? @db.Timestamptz(3)
+
+  @@map("estreias_jogos")
+}
+
 /// Direito a uma jogada (ganho por atendimento, indicacao, campanha...). Usada, aponta para a jogada.
 model FichaJogo {
   id         String       @id @default(cuid())
@@ -1547,6 +1588,8 @@ model Jogada {
   premios       PremioGanho[]
   envioCampanha CampanhaEnvio?
   jornadaRoleta JornadaRoleta?
+  divulgacaoRoleta DivulgacaoRoleta?
+  bonusDaDivulgacao DivulgacaoRoleta? @relation("BonusDaDivulgacao")
 
   @@index([clienteId, criadoEm])
   @@index([jogoId, criadoEm])
@@ -1822,6 +1865,8 @@ model ChecklistItem {
   avaliadoEm     DateTime?        @db.Timestamptz(3)
   avaliadoPor    String?
   motivoRe       String?
+  campanha       String?
+  retornoEquipe  Json?
   checklistPonto ChecklistPonto?
   fotos          ChecklistFoto[]
 
@@ -2728,7 +2773,7 @@ model AvaliacaoConfig {
 
 model ConviteAvaliacao {
   id                     String            @id @default(cuid())
-  clienteId              String            @unique
+  clienteId              String
   cliente                Cliente           @relation(fields: [clienteId], references: [id], onDelete: Restrict)
   agendamentoId          String            @unique
   agendamento            Agendamento       @relation(fields: [agendamentoId], references: [id], onDelete: Restrict)
@@ -2736,6 +2781,8 @@ model ConviteAvaliacao {
   barbeiro               Barbeiro          @relation(fields: [barbeiroId], references: [id], onDelete: Restrict)
   jogoId                 String?
   jogo                   Jogo?             @relation(fields: [jogoId], references: [id], onDelete: SetNull)
+  /// O índice parcial no banco conserva um único convite de primeira visita por cliente.
+  campeonatoId           String?
   recompensaValidadeDias Int               @default(30)
   criadoEm               DateTime          @default(now()) @db.Timestamptz(3)
   expiraEm               DateTime          @db.Timestamptz(3)
@@ -2743,6 +2790,8 @@ model ConviteAvaliacao {
   resposta               AvaliacaoCliente?
 
   @@index([barbeiroId, criadoEm])
+  @@index([clienteId])
+  @@index([campeonatoId, expiraEm])
   @@map("convites_avaliacao")
 }
 
@@ -2758,6 +2807,8 @@ model AvaliacaoCliente {
   comentario   String?
   criadoEm     DateTime         @default(now()) @db.Timestamptz(3)
   publicada    Boolean          @default(false)
+  /// Ordem estável dos lotes divulgados dentro do resumo do profissional.
+  lotePublicacao Int?
 
   @@index([publicada, criadoEm])
   @@map("avaliacoes_clientes")
@@ -3148,4 +3199,232 @@ model TentativaCobrancaAutomatica {
 
   @@unique([cobrancaId, canal, etapa])
   @@map("cobranca_automatica_tentativas")
+}
+
+model AcessoWhatsAppEquipe {
+  id         String @id @default(cuid())
+  telefone   String @unique
+  usuarioId  String? @unique
+  pessoaId   String? @unique
+  ativo      Boolean @default(false)
+  revisao    Int @default(0)
+  atualizadoEm DateTime @updatedAt @db.Timestamptz(3)
+  comandos   ComandoWhatsAppEquipe[]
+
+  @@map("acessos_whatsapp_equipe")
+}
+
+enum EstadoComandoWhatsAppEquipe {
+  CONFIRMACAO_EQUIPE
+  EM_ENVIO
+  AGUARDANDO_CLIENTE
+  EXECUTANDO
+  CONCLUIDO
+  RECUSADO
+  EXPIRADO
+  FALHOU
+}
+
+model ComandoWhatsAppEquipe {
+  id              String @id @default(cuid())
+  codigo          String @unique
+  acessoId        String
+  acesso          AcessoWhatsAppEquipe @relation(fields: [acessoId], references: [id])
+  revisaoAcesso   Int
+  sessaoVersao    Int
+  papel           String
+  clienteTelefone String?
+  agendamentoId   String?
+  dados           Json
+  estado          EstadoComandoWhatsAppEquipe @default(CONFIRMACAO_EQUIPE)
+  criadoEm        DateTime @default(now()) @db.Timestamptz(3)
+  expiraEm        DateTime @db.Timestamptz(3)
+  atualizadoEm    DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([estado, expiraEm])
+  @@index([acessoId, estado])
+  @@index([clienteTelefone, estado])
+  @@map("comandos_whatsapp_equipe")
+}
+
+model EntradaWhatsAppEquipe {
+  wamid String @id
+  criadoEm DateTime @default(now()) @db.Timestamptz(3)
+  @@index([criadoEm])
+  @@map("entradas_whatsapp_equipe")
+}
+
+model Campeonato {
+  id                String @id
+  nome              String
+  inicio            DateTime @db.Timestamptz(3)
+  fim               DateTime @db.Timestamptz(3)
+  publicadoEm       DateTime? @db.Timestamptz(3)
+  encerradoEm       DateTime? @db.Timestamptz(3)
+  donoUsuarioId     String
+  revisorUsuarioId  String?
+  pisoViews         Int
+  metaViews         Int @default(500000)
+  baseViews         Int?
+  viewsBlack        Int?
+  viewsBlackEm      DateTime? @db.Timestamptz(3)
+  contatos          Int @default(0)
+  agendados         Int @default(0)
+  atendidos         Int @default(0)
+  lembreteMinuto    Int @default(540)
+  participantes     CampeonatoParticipante[]
+  contas            CampeonatoConta[]
+  reels             CampeonatoReel[]
+  boletins          CampeonatoBoletim[]
+  envios            CampeonatoEnvio[]
+
+  @@map("campeonatos")
+}
+
+model CampeonatoParticipante {
+  id              String @id @default(cuid())
+  campeonatoId    String
+  campeonato      Campeonato @relation(fields: [campeonatoId], references: [id])
+  usuarioId       String
+  nome            String
+  dupla           Int
+  aceitaLembrete  Boolean @default(false)
+  reels           CampeonatoReel[]
+  vendasCampeonato CampeonatoVendaPlano[]
+
+  @@unique([campeonatoId, usuarioId])
+  @@unique([campeonatoId, id])
+  @@map("campeonato_participantes")
+}
+
+model CampeonatoConta {
+  id                 String @id @default(cuid())
+  campeonatoId       String
+  campeonato         Campeonato @relation(fields: [campeonatoId], references: [id])
+  chave              String
+  username           String
+  instagramId        String?
+  tokenCifrado       String?
+  expiraEm           DateTime? @db.Timestamptz(3)
+  falha              String?
+
+  @@unique([campeonatoId, chave])
+  @@unique([campeonatoId, instagramId])
+  @@unique([campeonatoId, username])
+  @@map("campeonato_contas")
+}
+
+model CampeonatoReel {
+  id               String @id @default(cuid())
+  campeonatoId     String
+  campeonato       Campeonato @relation(fields: [campeonatoId], references: [id])
+  participanteId   String
+  participante     CampeonatoParticipante @relation(fields: [campeonatoId, participanteId], references: [campeonatoId, id])
+  shortcode        String
+  url              String
+  compartilhado    Boolean
+  publicadoEm      DateTime @db.Timestamptz(3)
+  inscritoEm       DateTime @default(now()) @db.Timestamptz(3)
+  conferidoEm      DateTime? @db.Timestamptz(3)
+  motivoExclusao   String?
+  instagramMediaId String?
+  ultimaTentativa  DateTime? @db.Timestamptz(3)
+  falha            String?
+  medicoes         CampeonatoMedicao[]
+
+  @@unique([campeonatoId, shortcode])
+  @@index([campeonatoId, publicadoEm])
+  @@map("campeonato_reels")
+}
+
+model CampeonatoMedicao {
+  id             String @id @default(cuid())
+  reelId         String
+  reel           CampeonatoReel @relation(fields: [reelId], references: [id])
+  observadoEm    DateTime @db.Timestamptz(3)
+  registradoEm   DateTime @default(now()) @db.Timestamptz(3)
+  origem         String
+  evidencia      String?
+  views          Int?
+  likes          Int?
+  comments       Int?
+  shares         Int?
+  saved          Int?
+  reach          Int?
+  tempoMedioMs   Int?
+
+  @@unique([reelId, observadoEm, origem])
+  @@map("campeonato_medicoes")
+}
+
+model CampeonatoBoletim {
+  id           String @id @default(cuid())
+  campeonatoId String
+  campeonato   Campeonato @relation(fields: [campeonatoId], references: [id])
+  chave        String
+  corteEm      DateTime @db.Timestamptz(3)
+  publicadoEm  DateTime @default(now()) @db.Timestamptz(3)
+  posicoes     Json
+  vencedores   Int[]
+  checklist    Json?
+
+  @@unique([campeonatoId, chave])
+  @@index([campeonatoId, corteEm])
+  @@map("campeonato_boletins")
+}
+
+model CampeonatoEnvio {
+  id              String @id @default(cuid())
+  campeonatoId    String
+  campeonato      Campeonato @relation(fields: [campeonatoId], references: [id])
+  chave           String
+  usuarioId       String
+  estado          String
+  criadoEm        DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([campeonatoId, chave, usuarioId])
+  @@map("campeonato_envios")
+}
+
+model CampeonatoVendaPlano {
+  id String @id @default(cuid())
+  campeonatoId String
+  participanteId String
+  participante CampeonatoParticipante @relation(fields: [campeonatoId, participanteId], references: [campeonatoId, id], onDelete: Restrict, map: "camp_vendas_participante_fk")
+  clienteId String
+  cliente Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade, map: "camp_vendas_cliente_fk")
+  assinaturaId String @unique
+  assinatura Assinatura @relation(fields: [assinaturaId], references: [id], onDelete: Cascade, map: "camp_vendas_assinatura_fk")
+  registradaEm DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([campeonatoId, clienteId], map: "camp_vendas_camp_cliente_key")
+  @@index([campeonatoId, participanteId], map: "camp_vendas_camp_part_idx")
+  @@map("campeonato_vendas_planos")
+}
+
+/// Aberturas do navegador, separadas de clientes identificados.
+model VisitaDivulgacaoRoleta {
+  origem    String
+  visitante String   @db.Uuid
+  abriuEm   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([origem, visitante])
+  @@map("visitas_divulgacao_roleta")
+}
+
+/// O primeiro link que libera a jogada fica como origem em toda a jornada.
+model DivulgacaoRoleta {
+  clienteId       String   @id
+  cliente         Cliente  @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  origem          String
+  identificouEm   DateTime @default(now()) @db.Timestamptz(3)
+  permiteAjuda    Boolean  @default(false)
+  agendaAbertaEm  DateTime? @db.Timestamptz(3)
+  jogadaId        String?  @unique
+  jogada          Jogada?  @relation(fields: [jogadaId], references: [id], onDelete: SetNull)
+  jogadaBonusId   String?  @unique
+  jogadaBonus     Jogada?  @relation("BonusDaDivulgacao", fields: [jogadaBonusId], references: [id], onDelete: SetNull)
+
+  @@index([origem, identificouEm])
+  @@map("divulgacao_roleta")
 }

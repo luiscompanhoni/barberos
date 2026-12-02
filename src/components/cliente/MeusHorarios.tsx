@@ -177,7 +177,7 @@ export function MeusHorarios() {
                       <p className="mt-1 flex items-center gap-2 text-xs text-zinc-500 first-letter:uppercase">
                         <Clock3 size={13} /> {d.toLocaleDateString("pt-BR", { weekday: "long", timeZone: FUSO })}, {d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: FUSO })}
                       </p>
-                      {a.assinaturaId && !(a.adicionais?.length)
+                      {a.assinaturaId && a.precoCentavos === 0 && !(a.adicionais?.length)
                         ? <span className="selo-ouro mt-3"><Check size={11} /> Pelo plano</span>
                         : <p className="mt-2 text-xs font-semibold text-zinc-700">{reais(a.precoCentavos + (a.adicionais ?? []).reduce((t, x) => t + x.precoCentavos, 0))}</p>}
                       {a.precoCentavos + (a.adicionais ?? []).reduce((s, x) => s + x.precoCentavos, 0) > 0 && (dados.pagarAntes || a.antecipado?.status === "PAGO") && (

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Loader2, LogOut, QrCode, ShieldCheck, Smartphone, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/cliente-api";
 import { formatarTelefone } from "@/lib/telefone";
+import type { EstadoWhatsAppDirect } from "@/lib/whatsapp/direct";
 import { type Cadastro, ConectarOficial } from "./ConectarOficial";
 import { ModelosMensagem } from "./ModelosMensagem";
 
@@ -11,12 +12,12 @@ type Estado = "conectado" | "conectando" | "desconectado" | "sem_instancia" | "f
 type Oficial = { numero: string | null; conectadoEm: string; sincronizacaoErro: string | null; desconectadoEm: string | null; motivoDesconexao: string | null };
 type Info = {
   modo: "cloud" | "evolution" | "simulador"; estado: Estado | null; numeroOficial: string | null; temChaveBot: boolean;
-  cadastro: Cadastro | null; oficial: Oficial | null;
+  cadastro: Cadastro | null; oficial: Oficial | null; oficialAtendimento: EstadoWhatsAppDirect | null;
 };
 
 const MODOS = {
   evolution: { nome: "WhatsApp não oficial (QR code)", desc: "Conecta o número da barbearia lendo um QR code, como o WhatsApp Web. Sem custo por mensagem." },
-  cloud: { nome: "WhatsApp oficial (API da Meta)", desc: "Conta verificada pela Meta, sem risco de bloqueio. Avisos fora das 24h usam modelos aprovados." },
+  cloud: { nome: "WhatsApp oficial (API da Meta)", desc: "Conta conectada à Meta. Avisos fora das 24h usam modelos aprovados." },
   simulador: { nome: "Simulador", desc: "Nada sai do servidor: as mensagens aparecem só na tela Simulador, para testar." },
 };
 
@@ -26,6 +27,10 @@ const TEXTO_ESTADO: Record<Estado, string> = {
   desconectado: "Desconectado",
   sem_instancia: "Ainda não conectado",
   fora_do_ar: "Serviço do WhatsApp fora do ar",
+};
+
+const ESTADO_API_OFICIAL = {
+  conectado: "Conectado", desconectado: "Desconectado na Meta", indisponivel: "Status indisponível na Meta. Recarregue para conferir.",
 };
 
 /** Mostra o modo do WhatsApp e, no nao oficial, conecta/desconecta pelo QR code. */
@@ -128,6 +133,18 @@ export function ConexaoWhatsApp() {
         </section>
       )}
 
+      {info.oficialAtendimento && (
+        <section className="cartao space-y-2 text-sm">
+          <h2 className="font-semibold">WhatsApp oficial do Leonel</h2>
+          <p className="text-zinc-500">Atendimento pelo número conectado à API da Meta.</p>
+          <p role="status" className={`flex items-center gap-2 font-semibold ${info.oficialAtendimento.estado === "conectado" ? "text-emerald-600" : "text-amber-700"}`}>
+            {info.oficialAtendimento.estado === "conectado" ? <CheckCircle2 size={16} /> : <TriangleAlert size={16} />}
+            {ESTADO_API_OFICIAL[info.oficialAtendimento.estado]}
+            {info.oficialAtendimento.numero ? ` · ${formatarTelefone(info.oficialAtendimento.numero)}` : ""}
+          </p>
+        </section>
+      )}
+
       {info.oficial && (
         <section className="cartao space-y-1 text-sm">
           <h2 className="font-semibold">API oficial (número no celular e na Meta)</h2>
@@ -145,7 +162,9 @@ export function ConexaoWhatsApp() {
         </section>
       )}
       {(info.modo === "cloud" || (info.oficial && !info.oficial.desconectadoEm)) && <ModelosMensagem />}
-      {info.cadastro && (!info.oficial || info.oficial.desconectadoEm) && <ConectarOficial cadastro={info.cadastro} onConectado={carregar} />}
+      {info.cadastro && (!info.oficial || info.oficial.desconectadoEm) && <ConectarOficial
+        key={`${info.cadastro.appId}:${info.cadastro.configId}:${info.cadastro.versao}`} cadastro={info.cadastro} onConectado={carregar}
+      />}
 
       {info.modo === "evolution" && (
         <p className="flex gap-2 text-xs text-zinc-500">

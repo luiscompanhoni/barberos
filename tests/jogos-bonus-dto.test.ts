@@ -8,7 +8,7 @@ vi.mock("@/lib/db", () => ({ db: {
 } }));
 vi.mock("@/lib/assinaturas/servico", () => ({ situacaoDoCliente: m.situacao }));
 vi.mock("@/lib/auditoria", () => ({ auditar: vi.fn(), origemDaRequisicao: vi.fn() }));
-vi.mock("@/lib/jogos/fichas", () => ({ contarFichas: async () => new Map(), comoGanhar: () => [], fichasLivres: vi.fn(), sincronizarFichas: vi.fn() }));
+vi.mock("@/lib/jogos/fichas", () => ({ contarFichas: async () => ({ estreia: false, fichas: new Map() }), comoGanhar: () => [], fichasLivres: vi.fn(), sincronizarFichas: vi.fn() }));
 import { centralDoCliente, jogoDoCliente } from "@/lib/jogos/motor";
 
 function jogos(bonus = [15, 50]) {

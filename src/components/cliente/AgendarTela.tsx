@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CalendarCheck, Check, Clock3, Gift, Scissors, UserRound, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ArrowRight, CalendarCheck, Check, Clock3, Gift, Scissors, UserRound, Wallet, type LucideIcon } from "lucide-react";
 import { api, reais } from "@/lib/cliente-api";
 import { AVISO_PREMIO_BALCAO, premioFinanceiro, type PremioCliente } from "@/lib/jogos/tipos";
 import { FotoBarbeiro } from "@/components/FotoBarbeiro";
@@ -11,6 +11,7 @@ import { EtiquetasServico } from "@/components/servicos/EtiquetasServico";
 import type { EtiquetaServico } from "@/lib/servicos/etiquetas";
 import { SemVaga } from "./SemVaga";
 import { PagarAntes } from "./PagarAntes";
+import { HorarioEspecial, BotaoHorario } from "./HorarioEspecial";
 import { LembreteInterrupcao } from "./LembreteInterrupcao";
 import { dataLocal, minParaHhmm, minutosLocal, somarDias } from "@/lib/agenda/tempo";
 
@@ -18,9 +19,15 @@ const FUSO = "America/Sao_Paulo";
 type Barbeiro = { id: string; nome: string; cor: string; fotoVersao: number };
 type Servico = { id: string; nome: string; duracaoMin: number; precoCentavos: number; barbeiros: Barbeiro[]; etiquetas?: EtiquetaServico[] };
 type Catalogo = { nomeBarbearia: string; janelaDias: number; servicos: Servico[]; pagarAntes: boolean; checkout: boolean };
-type Disp = { barbeiroId: string; nome: string; duracaoMin: number; precoCentavos: number; horarios: string[] };
+type PrecoEspecial = { precoCentavos: number; peloPlano: boolean };
+type Disp = { especiaisPorHorario?: Record<string, PrecoEspecial>; barbeiroId: string; nome: string; duracaoMin: number; duracoesPorHorario?: Record<string, number>; precoCentavos: number; horarios: string[] };
+export type AgendaGravacao = {
+  catalogo: Catalogo;
+  premio: Pick<PremioCliente, "id" | "codigo" | "rotulo" | "tipo" | "expiraEm">;
+  disponibilidade: (consulta: string) => Disp[];
+};
 /** Horario escolhido: com "qualquer barbeiro", fica com o primeiro livre naquele horario. */
-type Opcao = { inicio: string; barbeiroId: string; barbeiroNome: string; duracaoMin: number; precoCentavos: number };
+type Opcao = { especial?: PrecoEspecial; inicio: string; barbeiroId: string; barbeiroNome: string; duracaoMin: number; precoCentavos: number };
 
 const QUALQUER = "qualquer";
 const hora = (iso: string) => minParaHhmm(minutosLocal(Date.parse(iso), FUSO));
@@ -33,25 +40,25 @@ const diaCurto = (d: string) => {
 };
 
 /** Agendamento em 4 passos: servico -> barbeiro -> dia e hora -> confirmar. Tambem remarca. */
-export function AgendarTela({ lembreteDisponivel = false }: { lembreteDisponivel?: boolean }) {
+export function AgendarTela({ lembreteDisponivel = false, gravacao }: { lembreteDisponivel?: boolean; gravacao?: AgendaGravacao }) {
   const q = useSearchParams();
-  const remarcarId = q.get("remarcar");
+  const remarcarId = gravacao ? null : q.get("remarcar");
   // "Agendar para resgatar": o premio do jogo fica reservado nesse horario.
-  const premioId = remarcarId ? null : q.get("premio");
+  const premioId = remarcarId ? null : gravacao?.premio.id ?? q.get("premio");
   const [tentativa, tentarPremio] = useState(0);
   const [ignorado, ignorarPremio] = useState<string | null>(null);
   const [consultaPremio, setConsultaPremio] = useState<{ id: string; tentativa: number; premio?: PremioCliente; erro?: boolean }>();
   const respostaPremio = consultaPremio?.id === premioId && consultaPremio?.tentativa === tentativa ? consultaPremio : undefined;
   const solicitado = premioId !== null && ignorado !== premioId;
-  const premio = solicitado ? respostaPremio?.premio : undefined;
+  const premio = solicitado ? gravacao?.premio ?? respostaPremio?.premio : undefined;
   const aguardarPremio = solicitado && !premio;
-  const [catalogo, setCatalogo] = useState<Catalogo | null>(null);
-  const [servicoId, setServicoId] = useState(q.get("servico") ?? "");
+  const [catalogo, setCatalogo] = useState<Catalogo | null>(gravacao?.catalogo ?? null);
+  const [servicoId, setServicoId] = useState(gravacao ? "" : q.get("servico") ?? "");
   const [adicionais, setAdicionais] = useState<string[]>(remarcarId ? (q.get("adicionais")?.split(",").filter(Boolean) ?? []) : []);
   const [servicosConfirmados, setServicosConfirmados] = useState(!!remarcarId);
   const [barbeiroId, setBarbeiroId] = useState(remarcarId ? (q.get("barbeiro") ?? QUALQUER) : "");
   const [hoje] = useState(() => dataLocal(Date.now(), FUSO));
-  const [data, setData] = useState(hoje);
+  const [data, setData] = useState(gravacao ? somarDias(hoje, 1) : hoje);
   const [respostaDisp, setRespostaDisp] = useState<{ chave: string; itens: Disp[]; erro: string } | null>(null);
   const [escolha, setEscolha] = useState<Opcao | null>(null);
   const [erro, setErro] = useState("");
@@ -60,36 +67,41 @@ export function AgendarTela({ lembreteDisponivel = false }: { lembreteDisponivel
   const [recarregar, setRecarregar] = useState(0);
   const [recarregarCatalogo, setRecarregarCatalogo] = useState(0);
   const confirmando = useRef(false);
-  const [previa, setPrevia] = useState<{ precoCentavos: number; peloPlano: boolean; nota: string | null; bloqueio: string | null } | null>(null);
+  const [previa, setPrevia] = useState<{ precoCentavos: number; peloPlano: boolean; nota: string | null; bloqueio: string | null; agendaEspecial?: boolean } | null>(null);
 
   // Preco real para este cliente (incluso no plano, desconto de assinante ou avulso).
   useEffect(() => {
     if (!escolha || !servicoId) return;
     let vivo = true;
     const q = new URLSearchParams({ servicoId, barbeiroId: escolha.barbeiroId, inicio: escolha.inicio, ...(remarcarId ? { remarcar: remarcarId } : {}), ...(adicionais.length ? { adicionais: adicionais.join(",") } : {}) });
-    api<NonNullable<typeof previa>>(`/api/cliente/preco?${q}`).then((r) => vivo && setPrevia(r)).catch(() => vivo && setErro("Não foi possível consultar o preço. Escolha o horário novamente."));
+    const pedido = gravacao ? Promise.resolve({ precoCentavos: escolha.precoCentavos, peloPlano: false, nota: null, bloqueio: null })
+      : api<NonNullable<typeof previa>>(`/api/cliente/preco?${q}`);
+    pedido.then((r) => vivo && setPrevia(r)).catch(() => vivo && setErro("Não foi possível consultar o preço. Escolha o horário novamente."));
     return () => { vivo = false; setPrevia(null); };
-  }, [escolha, servicoId, remarcarId, adicionais]);
+  }, [escolha, servicoId, remarcarId, adicionais, gravacao]);
 
   useEffect(() => {
+    if (gravacao) return;
     let ativo = true;
     api<Catalogo>("/api/cliente/servicos").then(c => { if (ativo) setCatalogo(c); }).catch((e) => { if (ativo) setErro(e.message); });
     return () => { ativo = false; };
-  }, [recarregarCatalogo]);
+  }, [recarregarCatalogo, gravacao]);
   useEffect(() => {
-    if (premioId === null) return;
+    if (gravacao || premioId === null) return;
     let ativo = true;
     api<PremioCliente[]>("/api/cliente/premios?reservar=1")
       .then(ps => { if (ativo) setConsultaPremio({ id: premioId, tentativa, premio: ps.find(p => p.id === premioId) }); })
       .catch(() => { if (ativo) setConsultaPremio({ id: premioId, tentativa, erro: true }); });
     return () => { ativo = false; };
-  }, [premioId, tentativa]);
+  }, [premioId, tentativa, gravacao]);
 
   const servico = catalogo?.servicos.find((s) => s.id === servicoId);
   const escolhidos = [servicoId, ...adicionais].filter(Boolean);
   const servicosEscolhidos = escolhidos.map((id) => catalogo?.servicos.find((s) => s.id === id)).filter((s): s is Servico => !!s);
   const barbeirosCompativeis = servico?.barbeiros.filter((b) => servicosEscolhidos.every((s) => s.barbeiros.some((c) => c.id === b.id))) ?? [];
   const passo = !servico || !servicosConfirmados ? 1 : !barbeiroId ? 2 : !escolha ? 3 : 4;
+  const podeContinuar = !!servico && barbeirosCompativeis.length > 0 && escolhidos.length <= 10;
+  const flutuarContinuar = passo === 1 && podeContinuar;
   const consulta = new URLSearchParams({ data, servicoId, ...(adicionais.length ? { adicionais: adicionais.join(",") } : {}), ...(barbeiroId !== QUALQUER ? { barbeiroId } : {}), ...(remarcarId ? { remarcar: remarcarId } : {}) }).toString();
   const resultadoDisp = respostaDisp?.chave === consulta ? respostaDisp : null;
   const disp = resultadoDisp?.itens ?? null;
@@ -97,18 +109,21 @@ export function AgendarTela({ lembreteDisponivel = false }: { lembreteDisponivel
   useEffect(() => {
     if (!servicoId || !barbeiroId) return;
     let vivo = true;
-    api<Disp[]>(`/api/cliente/disponibilidade?${consulta}`)
+    const pedido = gravacao ? Promise.resolve(gravacao.disponibilidade(consulta)) : api<Disp[]>(`/api/cliente/disponibilidade?${consulta}`);
+    pedido
       .then((r) => vivo && setRespostaDisp({ chave: consulta, itens: r, erro: "" }))
       .catch((e) => vivo && setRespostaDisp({ chave: consulta, itens: [], erro: e.message }));
     return () => { vivo = false; };
-  }, [servicoId, barbeiroId, consulta, recarregar]);
+  }, [servicoId, barbeiroId, consulta, recarregar, gravacao]);
 
   // Junta os horarios de todos os barbeiros (modo "qualquer um").
   const opcoes = useMemo<Opcao[]>(() => {
     const mapa = new Map<string, Opcao>();
     for (const b of disp ?? []) {
       for (const h of b.horarios) {
-        if (!mapa.has(h)) mapa.set(h, { inicio: h, barbeiroId: b.barbeiroId, barbeiroNome: b.nome, duracaoMin: b.duracaoMin, precoCentavos: b.precoCentavos });
+        if (!mapa.has(h)) mapa.set(h, { inicio: h, barbeiroId: b.barbeiroId, barbeiroNome: b.nome,
+          duracaoMin: b.duracoesPorHorario?.[h] ?? b.duracaoMin, precoCentavos: b.especiaisPorHorario?.[h]?.precoCentavos ?? b.precoCentavos,
+          especial: b.especiaisPorHorario?.[h] });
       }
     }
     return [...mapa.values()].sort((a, b) => a.inicio.localeCompare(b.inicio));
@@ -119,6 +134,10 @@ export function AgendarTela({ lembreteDisponivel = false }: { lembreteDisponivel
     confirmando.current = true;
     setErro("");
     setSalvando(true);
+    if (gravacao) {
+      setAgendado({ id: "demonstracao", total: previa.precoCentavos, premioBalcao: premio && premioFinanceiro(premio.tipo) });
+      return;
+    }
     try {
       if (remarcarId) {
         const r = await api<{ premioBalcao: boolean }>(`/api/cliente/agendamentos/${remarcarId}`, { method: "PATCH", body: { inicio: escolha.inicio, barbeiroId: escolha.barbeiroId, forcarAvulso: !!previa?.bloqueio, precoEsperadoCentavos: previa?.precoCentavos, duracaoEsperadaMin: escolha.duracaoMin } });
@@ -140,7 +159,10 @@ export function AgendarTela({ lembreteDisponivel = false }: { lembreteDisponivel
   }
 
   if (!catalogo) return <div className="space-y-3"><p role={erro ? "alert" : "status"} className="text-sm text-zinc-500">{erro || "Carregando..."}</p>{erro && <button className="btn" onClick={() => { setErro(""); setRecarregarCatalogo(n => n + 1); }}>Tentar carregar novamente</button>}</div>;
-  if (agendado && escolha) return <section className="space-y-5 entrar-suave"><CalendarCheck size={36} className="text-ouro" aria-hidden="true" /><h1 className="titulo-marca text-3xl">{remarcarId ? "Horário remarcado" : "Seu horário está agendado"}</h1><p role="status" className="text-sm">{new Date(escolha.inicio).toLocaleString("pt-BR", { dateStyle: "full", timeStyle: "short", timeZone: FUSO })} · {escolha.barbeiroNome}</p><p>{servicosEscolhidos.map(s => s.nome).join(" + ")}</p><p className="font-bold">Total: {reais(agendado.total)}</p>{agendado.premioBalcao ? <p className="cartao">{AVISO_PREMIO_BALCAO}</p> : agendado.total > 0 && catalogo.pagarAntes && <div className="cartao"><p className="text-sm">Quer adiantar o pagamento? Você também pode pagar na barbearia.</p><PagarAntes agendamentoId={agendado.id} precoCentavos={agendado.total} status={agendado.pago ? "PAGO" : null} checkout={catalogo.checkout} aoPagar={() => setAgendado({ ...agendado, pago: true })} /></div>}<Link href="/c" className="btn-primario w-full">Ver meus horários</Link></section>;
+  if (agendado && escolha) return <section className="space-y-5 entrar-suave"><CalendarCheck size={36} className="text-ouro" aria-hidden="true" /><h1 className="titulo-marca text-3xl">{remarcarId ? "Horário remarcado" : "Seu horário está agendado"}</h1><p role="status" className="text-sm">{new Date(escolha.inicio).toLocaleString("pt-BR", { dateStyle: "full", timeStyle: "short", timeZone: FUSO })} · {escolha.barbeiroNome}</p><p>{servicosEscolhidos.map(s => s.nome).join(" + ")}</p><p className="font-bold">Total: {reais(agendado.total)}</p>{agendado.premioBalcao ? <p className="cartao">{AVISO_PREMIO_BALCAO}</p> : !gravacao && agendado.total > 0 && catalogo.pagarAntes && <div className="cartao"><p className="text-sm">Quer adiantar o pagamento? Você também pode pagar na barbearia.</p><PagarAntes agendamentoId={agendado.id} precoCentavos={agendado.total} status={agendado.pago ? "PAGO" : null} checkout={catalogo.checkout} aoPagar={() => setAgendado({ ...agendado, pago: true })} /></div>}
+    {gravacao ? <><p className="text-xs text-zinc-500">Agendamento simulado para a gravação.</p><button type="button" className="btn w-full" onClick={() => window.location.reload()}>Gravar de novo</button></>
+      : <Link href="/c" className="btn-primario w-full">Ver meus horários</Link>}
+  </section>;
   const dias = Array.from({ length: catalogo.janelaDias + 1 }, (_, i) => somarDias(hoje, i));
   const barbeiroEscolhido = barbeiroId === QUALQUER ? null : servico?.barbeiros.find((b) => b.id === barbeiroId);
   const voltarPasso = () => {
@@ -236,15 +258,14 @@ export function AgendarTela({ lembreteDisponivel = false }: { lembreteDisponivel
           {resultadoDisp?.erro ? <div className="mt-3 space-y-3"><p role="alert" className="text-sm text-red-700">{resultadoDisp.erro}</p><button className="btn" onClick={() => { setRespostaDisp(null); setRecarregar(n => n + 1); }}>Tentar buscar horários novamente</button></div> : !disp ? (
             <p role="status" className="mt-3 text-sm text-zinc-500">Buscando horários…</p>
           ) : opcoes.length === 0 ? (
-            <SemVaga key={`${data}|${barbeiroId}|${escolhidos.join(",")}`} data={data} servicoId={servico.id} servicosAdicionais={adicionais} barbeiroId={barbeiroId === QUALQUER ? null : barbeiroId}
-              aoAtualizar={() => { setRespostaDisp(null); setRecarregar(n => n + 1); }} />
+            gravacao ? <p role="status" className="mt-3 text-sm">Escolha outro dia da demonstração.</p>
+              : <SemVaga key={`${data}|${barbeiroId}|${escolhidos.join(",")}`} data={data} servicoId={servico.id} servicosAdicionais={adicionais} barbeiroId={barbeiroId === QUALQUER ? null : barbeiroId}
+                aoAtualizar={() => { setRespostaDisp(null); setRecarregar(n => n + 1); }} />
           ) : (
             <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">
               {opcoes.map((o) => (
-                <button key={o.inicio} onClick={() => { setErro(""); setEscolha(o); }}
-                  className="rounded-lg border border-zinc-200 bg-white py-3 text-sm font-bold transition hover:border-ouro hover:text-ouro">
-                  {hora(o.inicio)}
-                </button>
+                <BotaoHorario key={o.inicio} hora={hora(o.inicio)} especial={o.especial}
+                  onClick={() => { setErro(""); setEscolha(o); }} />
               ))}
             </div>
           )}
@@ -254,6 +275,7 @@ export function AgendarTela({ lembreteDisponivel = false }: { lembreteDisponivel
       {passo === 4 && escolha && servico && (
         <Passo eyebrow="Confirme seu horário" titulo="Tudo certo?">
           <div className="cartao-destaque grid gap-5 p-6">
+            {(previa?.agendaEspecial || escolha.especial) && <div className="w-fit rounded-full bg-red-50 px-3 py-1"><HorarioEspecial /></div>}
             <Linha Icone={Scissors} rotulo="Serviços" valor={servicosEscolhidos.map((s) => s.nome).join(" + ")} />
             <Linha Icone={UserRound} rotulo="Barbeiro" valor={escolha.barbeiroNome} />
             <Linha Icone={CalendarCheck} rotulo="Data"
@@ -261,7 +283,7 @@ export function AgendarTela({ lembreteDisponivel = false }: { lembreteDisponivel
             <Linha Icone={Clock3} rotulo="Horário" valor={hora(escolha.inicio)} />
             <Linha Icone={Clock3} rotulo="Duração total" valor={`${escolha.duracaoMin} min`} />
             <Linha Icone={Wallet} rotulo="Valor"
-              valor={!previa ? reais(escolha.precoCentavos) : previa.peloPlano ? "Incluso no seu plano" : `${reais(previa.precoCentavos)}${previa.nota ? ` (${previa.nota})` : ""}`}
+              valor={!previa ? reais(escolha.precoCentavos) : previa.peloPlano && previa.precoCentavos === 0 ? "Incluso no seu plano" : `${reais(previa.precoCentavos)}${previa.nota ? ` (${previa.nota})` : ""}`}
               destaque={!!previa?.peloPlano} />
           </div>
           {!previa && <p role="status" className="mt-3 text-sm text-zinc-500">Conferindo o valor final…</p>}
@@ -273,21 +295,28 @@ export function AgendarTela({ lembreteDisponivel = false }: { lembreteDisponivel
         </Passo>
       )}
 
-      <div className="mt-8 flex gap-3">
+      <div className={`mt-8 flex gap-3 ${flutuarContinuar ? "min-h-12" : ""}`}>
         {passo > 1 && !(passo === 2 && remarcarId) && (
           <button className="btn h-12 w-12 shrink-0 p-0" aria-label="Voltar" disabled={salvando} onClick={voltarPasso}><ArrowLeft size={18} /></button>
         )}
-        {passo === 1 && <button className="btn-primario h-12 flex-1" disabled={!servico || !barbeirosCompativeis.length || escolhidos.length > 10} onClick={() => setServicosConfirmados(true)}>Continuar</button>}
+        {passo === 1 && (
+          <button type="button" disabled={!podeContinuar} onClick={() => setServicosConfirmados(true)}
+            className={`btn-primario h-12 ${flutuarContinuar
+              ? `fixed right-[max(1rem,env(safe-area-inset-right))] z-40 gap-2 px-5 shadow-xl ${gravacao ? "bottom-[max(1rem,env(safe-area-inset-bottom))]" : "bottom-[calc(5rem+env(safe-area-inset-bottom))]"}`
+              : "flex-1"}`}>
+            Continuar {flutuarContinuar && <ArrowRight size={18} aria-hidden="true" />}
+          </button>
+        )}
         {passo === 4 && (
           <button className="btn-primario h-12 flex-1" onClick={confirmar} disabled={salvando || !previa || aguardarPremio}>
-            {salvando ? "Confirmando..." : previa?.bloqueio ? `Confirmar total · ${reais(previa.precoCentavos)}` : remarcarId ? "Confirmar remarcação" : "Confirmar agendamento"}
+            {salvando ? "Confirmando..." : (previa?.bloqueio || previa?.agendaEspecial) ? `Confirmar total · ${reais(previa.precoCentavos)}` : remarcarId ? "Confirmar remarcação" : "Confirmar agendamento"}
           </button>
         )}
       </div>
-      {lembreteDisponivel && !remarcarId && servicoId && <LembreteInterrupcao chaveAtividade={`${passo}|${escolhidos.join(",")}|${barbeiroId}|${data}|${escolha?.inicio ?? ""}`} />}
+      {!gravacao && lembreteDisponivel && !remarcarId && servicoId && <LembreteInterrupcao chaveAtividade={`${passo}|${escolhidos.join(",")}|${barbeiroId}|${data}|${escolha?.inicio ?? ""}`} />}
       {passo === 1 && escolhidos.length > 0 && !barbeirosCompativeis.length && <p className="mt-3 text-sm text-red-700">Nenhum profissional realiza todos esses serviços. Ajuste a seleção.</p>}
       {passo === 1 && escolhidos.length > 10 && <p className="mt-3 text-sm text-red-700">Selecione até 10 serviços.</p>}
-      {passo < 4 && <Link href="/c" className="mt-6 block text-center text-sm text-zinc-500 hover:text-zinc-900">Voltar para meus horários</Link>}
+      {!gravacao && passo < 4 && <Link href="/c" className="mt-6 block text-center text-sm text-zinc-500 hover:text-zinc-900">Voltar para meus horários</Link>}
     </div>
   );
 }

@@ -40,7 +40,7 @@ vi.mock("@/lib/db", () => {
     cliente, esperaHorario, usuario: { findUnique: async () => ({ id: "usuario", papel: "CLIENTE", ativo: true, sessaoVersao: 0 }), update: async () => ({}) },
     conversa: vazio, assinatura: vazio, cobranca: vazio, pagamentoAntecipado: vazio, linkPagamento: vazio, ofertaDezembroAdesao: vazio,
     comanda: vazio, codigoLogin: vazio, listaEsperaPlano: vazio, avaliacaoMensalElegibilidade: vazio,
-    pedidoAgendamento: vazio, identidadeSocial: vazio, fluxoSocial: vazio,
+    pedidoAgendamento: vazio, identidadeSocial: vazio, fluxoSocial: vazio, storiesVisita: vazio,
     agendamento: { ...vazio, findMany: async () => [] }, servico: { findMany: async () => [{ nome: "Corte" }] },
     automacaoEnviada: { create: m.claim, update: m.resultado },
   };

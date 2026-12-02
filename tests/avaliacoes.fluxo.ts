@@ -99,10 +99,10 @@ async function main() {
   assert.equal(await processarConvitesAvaliacao({ clienteIds: [desativada.c.id] }), 0);
   await db.avaliacaoConfig.update({ where: { id: 1 }, data: { ativo: true } });
   assert.equal(await processarConvitesAvaliacao({ clienteIds: [desativada.c.id] }), 0);
-  assert(await db.conviteAvaliacao.findUnique({ where: { clienteId: desativada.c.id } }), "Convite interno existe com WhatsApp desligado");
+  assert(await db.conviteAvaliacao.findFirst({ where: { clienteId: desativada.c.id, campeonatoId: null } }), "Convite interno existe com WhatsApp desligado");
   await db.avaliacaoConfig.update({ where: { id: 1 }, data: { whatsapp: true } });
   await db.cliente.update({ where: { id: desativada.c.id }, data: { aceitaMensagens: true } });
-  const reenviar = await db.conviteAvaliacao.findUniqueOrThrow({ where: { clienteId: desativada.c.id } });
+  const reenviar = await db.conviteAvaliacao.findFirstOrThrow({ where: { clienteId: desativada.c.id, campeonatoId: null } });
   await db.automacaoEnviada.create({ data: { tipo: "AVALIACAO", chave: reenviar.id, clienteId: desativada.c.id, ok: false,
     erro: "Fora da janela de 24h e WHATSAPP_TEMPLATE_AVISO não configurado: aviso não enviado." } });
   const incerto = await cliente();

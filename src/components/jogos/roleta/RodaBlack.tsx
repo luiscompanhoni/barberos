@@ -6,7 +6,8 @@
  * pelo servidor. Cada divisao que passa pelo ponteiro gera tick, mexe o ponteiro e (devagar) vibra.
  * Nada de estado React por quadro: transform direto no elemento.
  */
-import { forwardRef, useImperativeHandle, useRef } from "react";
+import { forwardRef, useImperativeHandle, useMemo, useRef } from "react";
+import { divisaoDaRoda, setoresDaRoda } from "@/lib/jogos/geometria-roleta";
 import type { FatiaRoleta } from "@/lib/jogos/tipos";
 import { IconePremio, Monograma } from "../kit/IconePremio";
 
@@ -25,11 +26,11 @@ const ponto = (r: number, graus: number) => {
   const a = ((graus - 90) * Math.PI) / 180;
   return [C + r * Math.cos(a), C + r * Math.sin(a)] as const;
 };
-function fatiaPath(i: number, n: number) {
-  const seg = 360 / n;
-  const [x0, y0] = ponto(R, i * seg);
-  const [x1, y1] = ponto(R, (i + 1) * seg);
-  return `M${C},${C} L${x0},${y0} A${R},${R} 0 ${seg > 180 ? 1 : 0} 1 ${x1},${y1} Z`;
+function fatiaPath(inicio: number, fim: number) {
+  if (fim - inicio >= 360) return `M${C} ${C - R} a${R} ${R} 0 1 1 0 ${2 * R} a${R} ${R} 0 1 1 0 ${-2 * R} Z`;
+  const [x0, y0] = ponto(R, inicio);
+  const [x1, y1] = ponto(R, fim);
+  return `M${C},${C} L${x0},${y0} A${R},${R} 0 ${fim - inicio > 180 ? 1 : 0} 1 ${x1},${y1} Z`;
 }
 /** Texto escuro em fatia clara (ouro/champanhe), claro na escura. */
 function textoEscuro(hex: string) {
@@ -56,14 +57,16 @@ export const RodaBlack = forwardRef<RodaRef, {
   vencedora?: number | null;
   podeGirar?: boolean;
   aoGirar?: () => void;
+  largurasIguais?: boolean;
   rotuloBotao?: string;
   rotuloAcessivel?: string;
-}>(function RodaBlack({ fatias, girando = false, vencedora = null, podeGirar = false, aoGirar, rotuloBotao = "GIRAR", rotuloAcessivel = "Girar a roleta" }, ref) {
+}>(function RodaBlack({ fatias, girando = false, vencedora = null, podeGirar = false, aoGirar, largurasIguais = false, rotuloBotao = "GIRAR", rotuloAcessivel = "Girar a roleta" }, ref) {
   const roda = useRef<HTMLDivElement>(null);
   const ponteiro = useRef<SVGGElement>(null);
   const angulo = useRef(0);
   const n = Math.max(fatias.length, 1);
-  const seg = 360 / n;
+  const setores = useMemo(() => setoresDaRoda(fatias, largurasIguais), [fatias, largurasIguais]);
+  const bordas = useMemo(() => setores.slice(1).map(s => 360 - s.inicio).reverse(), [setores]);
   const fonte = n > 12 ? 12.5 : n > 9 ? 14 : 16;
 
   const aplicar = (a: number) => { if (roda.current) roda.current.style.transform = `rotate(${a}deg)`; };
@@ -78,8 +81,10 @@ export const RodaBlack = forwardRef<RodaRef, {
     girarAte: (indice, o) => new Promise<void>((pronto) => {
       const inicio = angulo.current;
       // Ponto do premio: centro da fatia com um desvio (nao para sempre no meio), sempre longe da borda.
-      const desvio = (Math.random() * 2 - 1) * seg * 0.3;
-      const alvoMod = (((-(indice * seg + seg / 2 + desvio)) % 360) + 360) % 360;
+      const setor = setores[indice];
+      if (!setor) { pronto(); return; }
+      const desvio = (Math.random() * 2 - 1) * (setor.fim - setor.inicio) * 0.3;
+      const alvoMod = (360 - ((setor.inicio + setor.fim) / 2 + desvio)) % 360;
       const atualMod = ((inicio % 360) + 360) % 360;
       const reduzido = !!o.reduzido;
       const voltas = reduzido ? 1 : 5;
@@ -96,9 +101,7 @@ export const RodaBlack = forwardRef<RodaRef, {
         return dA + vmax * tC + ((vmax * tF) / (POTENCIA + 1)) * (1 - (1 - u) ** (POTENCIA + 1));
       };
       const vel = (t: number) => (t <= tA ? (vmax * t) / (tA || 1) : t <= tA + tC ? vmax : vmax * (1 - Math.min(1, (t - tA - tC) / tF)) ** POTENCIA);
-      // Divisoes: o ponteiro (topo) cruza uma divisao quando o angulo percorrido passa por um multiplo de `seg`
-      // contado a partir da posicao inicial das bordas.
-      let ultimaDivisao = Math.floor((inicio + 0.0001) / seg);
+      let ultimaDivisao = divisaoDaRoda(bordas, inicio);
       const t0 = performance.now();
       const quadro = (agora: number) => {
         const t = Math.min(total, (agora - t0) / 1000);
@@ -107,7 +110,7 @@ export const RodaBlack = forwardRef<RodaRef, {
         aplicar(a);
         const v = vel(t) / vmax;
         o.aoVelocidade?.(v);
-        const div = Math.floor((a + 0.0001) / seg);
+        const div = divisaoDaRoda(bordas, a);
         if (div !== ultimaDivisao) {
           ultimaDivisao = div;
           o.aoPassar?.(v);
@@ -118,7 +121,7 @@ export const RodaBlack = forwardRef<RodaRef, {
       };
       requestAnimationFrame(quadro);
     }),
-  }), [seg]);
+  }), [bordas, setores]);
 
   return (
     <div className="relative mx-auto aspect-square w-full max-w-[400px] select-none">
@@ -164,19 +167,26 @@ export const RodaBlack = forwardRef<RodaRef, {
               <stop offset=".5" stopColor="#fff" stopOpacity="0" />
             </linearGradient>
           </defs>
-          {fatias.map((f, i) => <path key={`${f.id}${i}`} d={fatiaPath(i, n)} fill={f.cor} />)}
+          {fatias.map((f, i) => <path key={`${f.id}${i}`} d={fatiaPath(setores[i].inicio, setores[i].fim)} fill={f.cor} />)}
           <circle cx={C} cy={C} r={R} fill="url(#rb-brilho-fatia)" pointerEvents="none" />
           <circle cx={C} cy={C} r={R} fill="url(#rb-sombra)" pointerEvents="none" />
           {/* divisorias douradas */}
           {fatias.map((_, i) => {
-            const [x, y] = ponto(R, i * seg);
+            const [x, y] = ponto(R, setores[i].inicio);
             return <line key={`d${i}`} x1={C} y1={C} x2={x} y2={y} stroke="#E9C46A" strokeOpacity=".75" strokeWidth="1.6" />;
           })}
           {/* destaque da fatia vencedora */}
-          {vencedora !== null && <path d={fatiaPath(vencedora, n)} className="rb-vencedora" />}
+          {vencedora !== null && setores[vencedora] &&
+            <path d={fatiaPath(setores[vencedora].inicio, setores[vencedora].fim)} className="rb-vencedora" />}
           {fatias.map((f, i) => {
             const [l1, l2] = quebrar(f.rotulo);
-            const meio = i * seg + seg / 2;
+            const meio = (setores[i].inicio + setores[i].fim) / 2;
+            if (f.rarissimo && !largurasIguais) {
+              const [x, y] = ponto(R - 9, meio);
+              return <circle key={f.id} cx={x} cy={y} r={3.5} fill="#ffe3a0">
+                <title>{f.rotulo} · Prêmio raríssimo</title>
+              </circle>;
+            }
             const escuro = textoEscuro(f.cor);
             const cor = escuro ? "#17120a" : "#F6E7B0";
             return (

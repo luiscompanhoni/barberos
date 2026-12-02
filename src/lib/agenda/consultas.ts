@@ -1,6 +1,9 @@
 import { db } from "@/lib/db";
 import { carregarDia, configuracao, limitesDoDia, servicoDoBarbeiro } from "./carregar";
-import { horariosLivres } from "./disponibilidade";
+import { opcoesLivres } from "./disponibilidade";
+import { carregarContextoPreco } from "@/lib/assinaturas/agenda";
+import { cotarServicos } from "./cotacao";
+import { carregarAgendaNatal } from "./natal-2026";
 import { ocupacaoCadeira } from "./cadeiras";
 import { erroDuracao } from "./encaixes-regras";
 import { ErroNegocio } from "@/lib/erros";
@@ -34,6 +37,9 @@ export async function agendaDoPeriodo(dataInicial: string, dias: number, filtroB
         servico: { select: { id: true, nome: true, minimoDuracaoMin: true } },
         cadeira: { select: { id: true, nome: true } },
         antecipado: { select: { status: true } },
+        itemComanda: { select: { comanda: { select: {
+          status: true, _count: { select: { pagamentos: { where: { OR: [{ status: "PAGO" }, { estornadoEm: { not: null } }] } } } },
+        } } } },
         premiosGanhos: { where: { status: "RESERVADO" }, select: { rotulo: true, codigo: true } },
         adicionais: { where: { status: { not: "CANCELADO" }, ocupaAgenda: false }, select: { precoCentavos: true, assinaturaId: true, servico: { select: { nome: true } } } },
       },
@@ -72,6 +78,8 @@ export async function agendaDoPeriodo(dataInicial: string, dias: number, filtroB
       servico: a.servico,
       assinante: a.assinaturaId !== null,
       pagoAntes: a.antecipado?.status === "PAGO",
+      caixaRegistrado: a.itemComanda?.comanda.status === "FECHADA" ||
+        (a.itemComanda?.comanda.status === "ABERTA" && a.itemComanda.comanda._count.pagamentos > 0),
       premios: a.premiosGanhos,
       adicionais: a.adicionais.map((x) => x.servico.nome),
     })),
@@ -103,16 +111,20 @@ export async function horariosDisponiveis(p: {
   paraCliente: boolean;
   /** Identidade injetada pela API autenticada, não por parâmetros públicos. */
   app?: AgendaApp;
+  agruparCortes?: boolean;
+  /** Cliente selecionado pela equipe ou identificado pelo número no bot. */
+  clienteId?: string;
   /** Consulta interna de uma espera SITE ativa e persistida; nunca autoriza reserva. */
   esperaId?: string;
   duracaoMin?: number;
   cadeiraId?: string | null;
   /** Apenas a rota autenticada fornece o ID do próprio atendimento ao remarcar. */
   ignorarAgendamentoId?: string;
+  ignorarUsos?: string[];
 }) {
   const cfg = await configuracao();
   if (p.app) await db.$transaction(tx => checarTransicaoNaReserva(tx, p.app));
-  if (p.esperaId) await comprovarConsultaEsperaSite(p.esperaId, p);
+  const clienteDaEspera = p.esperaId ? await comprovarConsultaEsperaSite(p.esperaId, p) : undefined;
   if (p.paraCliente && !p.app && !p.esperaId) checarConfirmacaoAutomatica(cfg);
   const barbeiros = await db.barbeiro.findMany({
     where: { ativo: true, ...(p.barbeiroId ? { id: p.barbeiroId } : {}), servicos: { some: { servicoId: p.servicoId } } },
@@ -124,35 +136,65 @@ export async function horariosDisponiveis(p: {
   // A equipe também registra atendimentos que já aconteceram. Bot e cliente
   // continuam respeitando a antecedência; expediente e conflitos valem para todos.
   const naoAntesDe = p.paraCliente ? agora + cfg.antecedenciaMinimaMin * 60_000 : -Infinity;
+  const clienteId = p.app?.clienteId ?? clienteDaEspera ?? p.clienteId;
+  const ignorarUsos = p.ignorarUsos ?? (p.ignorarAgendamentoId ? [p.ignorarAgendamentoId] : []);
+  let contextoPreco: ReturnType<typeof carregarContextoPreco> | undefined;
 
   const out = [];
   for (const b of barbeiros) {
     const sb = await servicoDoBarbeiro(b.id, p.servicoId);
     if (!sb) continue;
     const adicionais = await Promise.all((p.servicosAdicionais ?? []).map((id) => servicoDoBarbeiro(b.id, id)));
-    if (adicionais.some((a) => !a)) continue;
+    if (!adicionais.every((a) => a !== null)) continue;
+    const servicos = [sb, ...adicionais];
     const dia = mapa.get(b.id)!;
-    const duracao = p.paraCliente ? sb.duracaoMin + adicionais.reduce((s, a) => s + (a?.duracaoMin ?? 0), 0) : p.duracaoMin ?? sb.duracaoMin;
+    const manual = p.paraCliente ? undefined : p.duracaoMin;
+    const duracao = manual ?? servicos.reduce((n, s) => n + s.duracaoMin, 0);
+    const varia = manual === undefined && servicos.some(s => s.duracaoPlanoMin != null && s.duracaoPlanoMin !== s.duracaoMin);
+    // A grade do app agrupa o corte individual; combos e outros serviços mantêm a grade geral.
+    const duracoesDeCorte = [30, 40];
+    const agruparPorDuracao = p.agruparCortes && servicos.length === 1
+      && /^(corte|corte de cabelo)$/i.test(sb.servico.nome.trim())
+      && duracoesDeCorte.includes(duracao) && duracoesDeCorte.includes(sb.duracaoPlanoMin ?? duracao);
+    const natal = await carregarAgendaNatal(cfg, b.id, p.data, cfg.fuso, ignorarUsos);
+    const contexto = clienteId && (varia || natal) ? await (contextoPreco ??= carregarContextoPreco(clienteId, ignorarUsos)) : null;
     const erro = erroDuracao(duracao, sb.minimoDuracaoMin);
-    if (erro) throw new ErroNegocio(erro);
+    if (!contexto && erro) throw new ErroNegocio(erro);
     const cadeiraId = p.paraCliente || p.cadeiraId === undefined ? b.cadeiraId : p.cadeiraId;
     const cadeira = cadeiraId ? await ocupacaoCadeira(cadeiraId, limitesDoDia(p.data, cfg.fuso), db, p.ignorarAgendamentoId) : [];
-    const inicios = horariosLivres({
+    const opcoes = opcoesLivres({
       janelas: dia.janelas,
       bloqueios: dia.bloqueios,
       agendamentos: [...dia.agendamentos, ...cadeira.map(a => ({ inicio: +a.inicio, fim: +a.fim }))],
-      duracaoMin: duracao,
+      duracaoMin: contexto ? inicio => {
+        const { duracaoMin } = cotarServicos(servicos, { contexto, barbeiroId: b.id, inicio, fuso: cfg.fuso, aceitarBloqueio: true, natal });
+        return erroDuracao(duracaoMin, sb.minimoDuracaoMin) ? 0 : duracaoMin;
+      } : duracao,
       granularidadeMin: cfg.granularidadeMin,
       intervaloEntreClientesMin: cfg.intervaloEntreClientes,
       naoAntesDe,
+      agruparPorDuracao,
+    });
+    const duracaoMin = opcoes[0]?.duracaoMin ?? duracao;
+    const horarios = opcoes.map(o => new Date(o.inicio).toISOString());
+    const duracoesPorHorario: Record<string, number> = {};
+    opcoes.forEach((o, i) => { if (o.duracaoMin !== duracaoMin) duracoesPorHorario[horarios[i]] = o.duracaoMin; });
+    const especiaisPorHorario: Record<string, { precoCentavos: number; peloPlano: boolean }> = {};
+    if (natal) opcoes.forEach((opcao, i) => {
+      const cotacao = cotarServicos(servicos, { contexto, barbeiroId: b.id, inicio: opcao.inicio, fuso: cfg.fuso, aceitarBloqueio: true, natal });
+      if (cotacao.itens.some(item => item.agendaEspecial)) especiaisPorHorario[horarios[i]] = {
+        precoCentavos: cotacao.precoCentavos, peloPlano: cotacao.itens.every(item => item.assinaturaId),
+      };
     });
     out.push({
+      ...(Object.keys(especiaisPorHorario).length ? { especiaisPorHorario } : {}),
       barbeiroId: b.id,
       nome: b.nome,
-      duracaoMin: duracao,
+      duracaoMin,
       minimoDuracaoMin: sb.minimoDuracaoMin,
       precoCentavos: sb.precoCentavos + adicionais.reduce((s, a) => s + (a?.precoCentavos ?? 0), 0),
-      horarios: inicios.map((ms) => new Date(ms).toISOString()),
+      horarios,
+      ...(Object.keys(duracoesPorHorario).length ? { duracoesPorHorario } : {}),
     });
   }
   return out;

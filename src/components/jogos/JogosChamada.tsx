@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CalendarPlus, ChevronRight, Sparkles } from "lucide-react";
 import { api } from "@/lib/cliente-api";
-import type { CentralJogos, PremioCliente } from "@/lib/jogos/tipos";
+import { RESUMO_ESTREIA, type CentralJogos, type PremioCliente } from "@/lib/jogos/tipos";
 import { IconePremio } from "./kit/IconePremio";
 
 const ate = (d: string) => new Date(d).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" });
@@ -23,6 +23,7 @@ export function JogosChamada() {
   if (!c) return null;
   const jogadas = c.jogos.reduce((t, j) => t + j.fichas, 0);
   const pendentes = c.jogos.filter((j) => j.pendente).length;
+  const estreia = c.jogos.some(j => j.estreia);
   const usar = premios.filter((p) => p.tipo !== "CREDITO");
   if (!jogadas && !pendentes && !usar.length) return null;
 
@@ -34,8 +35,8 @@ export function JogosChamada() {
             <Sparkles size={22} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="jogo-titulo block text-2xl">{pendentes ? "Prêmio para revelar" : `${jogadas} ${jogadas === 1 ? "jogada" : "jogadas"}`}</span>
-            <span className="mt-1 block text-sm text-zinc-600">{pendentes ? "Sua jogada ficou guardada: toque para ver." : "Roleta, caixas e raspadinha esperando por você."}</span>
+            <span className="jogo-titulo block text-2xl">{pendentes ? "Resultado para revelar" : `${jogadas} ${jogadas === 1 ? "jogada" : "jogadas"}`}</span>
+            <span className="mt-1 block text-sm text-zinc-600">{pendentes ? "Toque para continuar sua jogada." : estreia ? RESUMO_ESTREIA : "Roleta, caixas e raspadinha esperando por você."}</span>
           </span>
           <ChevronRight className="text-[#e9c46a]" />
         </Link>

@@ -1,3 +1,4 @@
+import { notificarNovoAgendamento } from "@/lib/notificacoes/novo-agendamento";
 import { aoCancelarHorario } from "./antecipado";
 import { Prisma, type StatusAgendamento } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -7,43 +8,35 @@ import { publicar } from "@/lib/eventos";
 import { exigirPermissao } from "@/lib/auth/permissoes";
 import { validarCadeira } from "./cadeiras";
 import { grupoTemComanda } from "./grupo-comanda";
-import { conferirSemReservaAdicional } from "./reservas-adicionais";
-import { conferirAntecipadoParaRemarcar } from "./antecipado-grupo";
 import { validarHorarioCliente } from "./cliente-conflitos";
 import { erroDuracao } from "./encaixes-regras";
 import { exigirGestaoBarbeiro, type Sessao } from "@/lib/auth/sessao";
 import { avisarMudanca } from "@/lib/whatsapp/avisos";
-import { precificar } from "@/lib/assinaturas/agenda";
+import { carregarContextoPreco } from "@/lib/assinaturas/agenda";
 import { resolverClienteAgenda, travarClienteAgenda } from "./cliente-identidade";
 import { reservarPremio } from "@/lib/jogos/premios";
 import { registrarComparecimentoRoleta, vincularAgendamentoRoleta } from "@/lib/jogos/jornada-roleta";
 import { carregarDia, configuracao, servicoDoBarbeiro, STATUS_ATIVOS } from "./carregar";
+import { cotarServicos } from "./cotacao";
+import { carregarAgendaNatal } from "./natal-2026";
 import { contido, sobrepoe, type Intervalo } from "./disponibilidade";
 import { dataLocal, minParaHhmm, minutosLocal, recusaOutroDia, recusaRetroativo } from "./tempo";
 import { checarTransicaoNaReserva } from "./transicao";
 import { concluirPedido, validarPedidoReserva } from "./pedidos-reserva";
 import { revalidarCoberturaEquipe } from "./cobertura-equipe";
-import type { NovoAgendamento, AlteracaoAgendamento } from "./agendamentos-tipos";
+import type { NovoAgendamento } from "./agendamentos-tipos";
+import { conferirHorarioEsperado, conflitoHorario, ehConflitoNoBanco, type HorarioEsperado } from "./conflitos-agendamento";
+export { conflitoHorario } from "./conflitos-agendamento";
+export { alterarAgendamento } from "./edicao-equipe";
 export type { NovoAgendamento, AlteracaoAgendamento } from "./agendamentos-tipos";
 const MIN = 60_000;
-export const conflitoHorario = () =>
-  new ErroNegocio("Esse horário acabou de ser ocupado. Escolha outro.", 409, "conflito_horario");
-function ehConflitoNoBanco(e: unknown): boolean {
-  const msg = e instanceof Error ? e.message : String(e);
-  return msg.includes("agendamentos_sem_sobreposicao") || msg.includes("23P01");
-}
-
 type Tx = Prisma.TransactionClient;
 
 export async function travarBarbeiro(tx: Tx, barbeiroId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${barbeiroId}))`;
 }
 
-/**
- * Confere se [inicio, fim) cabe na agenda do barbeiro: dentro do expediente,
- * fora de bloqueios e sem encostar em outro atendimento (com o intervalo entre
- * clientes). O banco ainda garante a nao sobreposicao como ultima barreira.
- */
+/** Valida expediente, bloqueios e intervalos sob a trava do barbeiro. */
 export async function validarEncaixe(
   tx: Tx,
   barbeiroId: string,
@@ -77,13 +70,11 @@ export async function validarEncaixe(
     throw conflitoHorario();
   }
 }
-
 export async function criarAgendamento(input: NovoAgendamento, ator: Sessao | null) {
   const cfg = await configuracao();
   const equipe = ator && ator.papel !== "CLIENTE";
   const autoatendimento = !equipe || !!input.pedidoId;
   if (ator && equipe) exigirGestaoBarbeiro(ator, input.barbeiroId);
-
   const barbeiro = await db.barbeiro.findUnique({ where: { id: input.barbeiroId } });
   if (!barbeiro || !barbeiro.ativo) throw naoEncontrado("Barbeiro");
   const sb = await servicoDoBarbeiro(input.barbeiroId, input.servicoId);
@@ -93,25 +84,15 @@ export async function criarAgendamento(input: NovoAgendamento, ator: Sessao | nu
   const adicionais = await Promise.all(idsAdicionais.map((id) => servicoDoBarbeiro(input.barbeiroId, id)));
   if (adicionais.some((a) => !a)) throw new ErroNegocio(`${barbeiro.nome} não realiza todos os serviços escolhidos.`);
 
-  const duracao = equipe && input.duracaoMin !== undefined ? input.duracaoMin : sb.duracaoMin + adicionais.reduce((s, a) => s + (a?.duracaoMin ?? 0), 0);
-  if (input.duracaoEsperadaMin !== undefined && duracao !== input.duracaoEsperadaMin) throw new ErroNegocio("A duração mudou. Consulte a prévia e confira novamente a agenda principal.", 409, "duracao_alterada");
-  if (equipe && input.duracaoMin !== undefined && duracao !== sb.duracaoMin) await exigirPermissao(ator, "duracao");
-  const erro = erroDuracao(duracao, sb.minimoDuracaoMin);
-  if (erro) throw new ErroNegocio(erro);
   const cadeiraId = equipe && input.cadeiraId !== undefined ? input.cadeiraId : barbeiro.cadeiraId;
-  const int = { inicio: input.inicio.getTime(), fim: input.inicio.getTime() + duracao * MIN };
-  if (input.realizado) {
-    const recusa = recusaRetroativo(ator?.papel ?? "CLIENTE", int.inicio, int.fim, Date.now(), cfg.fuso);
-    if (recusa) throw new ErroNegocio(recusa);
-  }
+  const inicio = +input.inicio;
 
-  // Cliente marcando sozinho (bot/site) respeita antecedencia e janela.
   if (autoatendimento) {
     const agora = Date.now();
-    if (int.inicio < agora + cfg.antecedenciaMinimaMin * MIN) {
+    if (inicio < agora + cfg.antecedenciaMinimaMin * MIN) {
       throw new ErroNegocio(`Agendamentos precisam de ${cfg.antecedenciaMinimaMin} min de antecedência.`);
     }
-    if (int.inicio > agora + cfg.janelaAgendamentoDias * 24 * 60 * MIN) {
+    if (inicio > agora + cfg.janelaAgendamentoDias * 24 * 60 * MIN) {
       throw new ErroNegocio(`Só é possível agendar até ${cfg.janelaAgendamentoDias} dias à frente.`);
     }
   }
@@ -126,20 +107,36 @@ export async function criarAgendamento(input: NovoAgendamento, ator: Sessao | nu
       }
       if (input.canalApp && !input.titular) throw new ErroNegocio("Entre novamente para agendar.", 401, "sessao_invalida");
       if (!equipe) await checarTransicaoNaReserva(tx, input.canalApp && input.titular ? { clienteId, titular: input.titular } : undefined);
-      await validarEncaixe(tx, input.barbeiroId, int, { fuso: cfg.fuso, intervaloEntreClientes: cfg.intervaloEntreClientes });
+      await travarBarbeiro(tx, input.barbeiroId);
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cliente:${clienteId}`}))`;
+      const servicos = await Promise.all([input.servicoId, ...idsAdicionais].map(id => servicoDoBarbeiro(input.barbeiroId, id, tx)));
+      if (!servicos.every(item => item !== null)) throw new ErroNegocio("O serviço foi alterado. Consulte o horário e valor novamente.", 409, "servico_alterado");
+      const contexto = await carregarContextoPreco(clienteId, [], tx);
+      const natal = await carregarAgendaNatal(cfg, input.barbeiroId, dataLocal(inicio, cfg.fuso), cfg.fuso, [], tx);
+      const cotacao = cotarServicos(servicos, { contexto, barbeiroId: input.barbeiroId, inicio, fuso: cfg.fuso, forcarAvulso: input.forcarAvulso, natal });
+      const duracao = equipe ? input.duracaoMin ?? cotacao.duracaoMin : cotacao.duracaoMin;
+      if (input.duracaoEsperadaMin !== undefined && duracao !== input.duracaoEsperadaMin) throw new ErroNegocio("A duração mudou. Consulte a prévia e confira novamente a agenda principal.", 409, "duracao_alterada");
+      if (equipe && input.duracaoMin !== undefined && duracao !== cotacao.duracaoMin) await exigirPermissao(ator, "duracao");
+      const erro = erroDuracao(duracao, servicos[0].minimoDuracaoMin);
+      if (erro) throw new ErroNegocio(erro);
+      const int = { inicio, fim: inicio + duracao * MIN };
+      if (input.realizado) {
+        const recusa = recusaRetroativo(ator?.papel ?? "CLIENTE", inicio, int.fim, Date.now(), cfg.fuso);
+        if (recusa) throw new ErroNegocio(recusa);
+      }
+      await validarEncaixe(tx, input.barbeiroId, int, { fuso: cfg.fuso, intervaloEntreClientes: cfg.intervaloEntreClientes });
       if (autoatendimento) {
         const futuros = await tx.agendamento.count({ where: { clienteId, adicionalDeId: null, status: { in: ["MARCADO", "CONFIRMADO"] }, fim: { gt: new Date() } } });
         if (futuros >= cfg.maxAgendamentosCliente) throw new ErroNegocio("Você atingiu o limite de horários marcados.", 422, "limite_cliente");
       }
       if (!input.realizado) await validarHorarioCliente(tx, clienteId, int);
       await validarCadeira(tx, cadeiraId, int, undefined, cfg.intervaloEntreClientes); // Ordem: barbeiro, cliente, cadeira.
-      const sbAtual = await servicoDoBarbeiro(input.barbeiroId, input.servicoId, tx);
-      if (!sbAtual || sbAtual.duracaoMin !== sb.duracaoMin || sbAtual.precoCentavos !== sb.precoCentavos) throw new ErroNegocio("O serviço foi alterado. Consulte o horário e valor novamente.", 409, "servico_alterado");
-      const preco = await precificar({
-        clienteId, servicoId: input.servicoId, barbeiroId: input.barbeiroId, inicio: int.inicio,
-        precoBase: sb.precoCentavos, fuso: cfg.fuso, forcarAvulso: input.forcarAvulso, c: tx,
-      });
+      const [principal, ...extras] = cotacao.itens;
+      const totalCentavos = cotacao.precoCentavos;
+      if (!equipe && input.precoEsperadoCentavos === undefined && cotacao.itens.some(item => item.agendaEspecial)) {
+        throw new ErroNegocio("Confira e confirme o valor total do horário especial antes de agendar.", 422, "preco_obrigatorio", { precoCentavos: totalCentavos });
+      }
+      if (input.precoEsperadoCentavos !== undefined && input.precoEsperadoCentavos !== totalCentavos) throw new ErroNegocio("O valor mudou. Consulte o horário e confirme novamente.", 409, "preco_alterado");
       const criado = await tx.agendamento.create({
         data: {
           barbeiroId: input.barbeiroId,
@@ -150,30 +147,21 @@ export async function criarAgendamento(input: NovoAgendamento, ator: Sessao | nu
           fim: new Date(int.fim),
           origem: input.origem,
           ...(input.realizado ? { status: "CONCLUIDO" as const } : {}),
-          precoCentavos: preco.precoCentavos,
-          assinaturaId: preco.assinaturaId,
+          precoCentavos: principal.precoCentavos,
+          assinaturaId: principal.assinaturaId,
+          ...(principal.agendaEspecial ? { agendaEspecial: true } : {}),
           observacao: input.observacao,
           semPreferencia: input.semPreferencia ?? false,
           criadoPorId: ator?.usuarioId,
         },
       });
-      let inicioAdicional = int.inicio + sb.duracaoMin * MIN;
-      let totalCentavos = preco.precoCentavos;
       const agendamentoIds = [criado.id];
-      for (let i = 0; i < idsAdicionais.length; i++) {
-        const item = await servicoDoBarbeiro(input.barbeiroId, idsAdicionais[i], tx);
-        if (!item || item.duracaoMin !== adicionais[i]?.duracaoMin) throw conflitoHorario();
-        const precoItem = await precificar({ clienteId, servicoId: idsAdicionais[i], barbeiroId: input.barbeiroId, inicio: inicioAdicional,
-          precoBase: item.precoCentavos, fuso: cfg.fuso, forcarAvulso: input.forcarAvulso, c: tx });
-        totalCentavos += precoItem.precoCentavos;
-        const fimItem = inicioAdicional + item.duracaoMin * MIN;
-        const adicional = await tx.agendamento.create({ data: { barbeiroId: input.barbeiroId, clienteId, servicoId: idsAdicionais[i],
-          inicio: new Date(inicioAdicional), fim: new Date(fimItem), origem: input.origem, precoCentavos: precoItem.precoCentavos,
-          assinaturaId: precoItem.assinaturaId, adicionalDeId: criado.id, semPreferencia: input.semPreferencia ?? false } });
+      for (const item of extras) {
+        const adicional = await tx.agendamento.create({ data: { barbeiroId: input.barbeiroId, clienteId, servicoId: item.id,
+          inicio: new Date(item.inicio), fim: new Date(item.fim), origem: input.origem, precoCentavos: item.precoCentavos,
+          assinaturaId: item.assinaturaId, ...(item.agendaEspecial ? { agendaEspecial: true } : {}), adicionalDeId: criado.id, semPreferencia: input.semPreferencia ?? false } });
         agendamentoIds.push(adicional.id);
-        inicioAdicional = fimItem;
       }
-      if (input.precoEsperadoCentavos !== undefined && input.precoEsperadoCentavos !== totalCentavos) throw new ErroNegocio("O valor mudou. Consulte o horário e confirme novamente.", 409, "preco_alterado");
       if (input.premioId) await reservarPremio(tx, clienteId, input.premioId, criado);
       await vincularAgendamentoRoleta(tx, criado, input.premioId);
       if (input.pedidoId) await concluirPedido(tx, input.pedidoId, ator!.usuarioId, agendamentoIds);
@@ -186,6 +174,7 @@ export async function criarAgendamento(input: NovoAgendamento, ator: Sessao | nu
         avulsoAceito: input.forcarAvulso === true,
         realizado: !!input.realizado,
       });
+      await notificarNovoAgendamento(tx, criado, cfg.fuso);
       return criado;
     });
     publicar({ tipo: "agenda", barbeiroIds: [ag.barbeiroId], datas: [dataLocal(ag.inicio, cfg.fuso)] });
@@ -196,100 +185,11 @@ export async function criarAgendamento(input: NovoAgendamento, ator: Sessao | nu
   }
 }
 
-export async function alterarAgendamento(id: string, mud: AlteracaoAgendamento, ator: Sessao) {
+export async function alterarStatus(id: string, status: StatusAgendamento, ator: Sessao, statusAnterior?: StatusAgendamento, esperado?: HorarioEsperado) {
   const cfg = await configuracao();
   const atual = await db.agendamento.findUnique({ where: { id } });
   if (!atual) throw naoEncontrado("Agendamento");
-  if (atual.adicionalDeId && atual.origem === "SITE") throw new ErroNegocio("Este serviço pertence a um agendamento em grupo. Altere o horário principal.", 422, "alteracao_multiplos");
-  if (await db.agendamento.count({ where: { adicionalDeId: id, origem: "SITE", status: { not: "CANCELADO" } } })) {
-    throw new ErroNegocio("Este horário tem serviços agendados em conjunto. Cancele e reagende todos os serviços para alterar o horário.", 422, "alteracao_multiplos");
-  }
-  exigirGestaoBarbeiro(ator, atual.barbeiroId);
-  if (["CANCELADO", "CONCLUIDO"].includes(atual.status)) throw new ErroNegocio("Atendimento concluído ou cancelado não pode ter horário alterado.");
-
-  const barbeiroId = mud.barbeiroId ?? atual.barbeiroId;
-  if (barbeiroId !== atual.barbeiroId) exigirGestaoBarbeiro(ator, barbeiroId);
-  const servicoId = mud.servicoId ?? atual.servicoId;
-
-  const sb = await servicoDoBarbeiro(barbeiroId, servicoId);
-  if (!sb) throw new ErroNegocio("O barbeiro escolhido não faz esse serviço.");
-
-  const inicio = (mud.inicio ?? atual.inicio).getTime();
-  let duracao = atual.fim.getTime() - atual.inicio.getTime();
-  if (mud.servicoId && mud.servicoId !== atual.servicoId) duracao = sb.duracaoMin * MIN;
-  const fim = mud.fim ? mud.fim.getTime() : inicio + duracao;
-  if (fim <= inicio) throw new ErroNegocio("O fim precisa ser depois do início.");
-  const erro = erroDuracao((fim - inicio) / MIN, sb.minimoDuracaoMin);
-  if (erro) throw new ErroNegocio(erro);
-  if (fim - inicio !== +atual.fim - +atual.inicio) await exigirPermissao(ator, "duracao");
-  const destino = await db.barbeiro.findUniqueOrThrow({ where: { id: barbeiroId } });
-  if (!destino.ativo) throw new ErroNegocio("O barbeiro está inativo.");
-  const cadeiraId = mud.cadeiraId !== undefined ? mud.cadeiraId : barbeiroId === atual.barbeiroId ? atual.cadeiraId : destino.cadeiraId;
-
-  try {
-    const ag = await db.$transaction(async (tx) => {
-      await travarClienteAgenda(tx, atual.clienteId);
-      for (const b of [...new Set([atual.barbeiroId, barbeiroId])].sort()) await travarBarbeiro(tx, b);
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cliente:${atual.clienteId}`}))`;
-      const vigente = await tx.agendamento.findUniqueOrThrow({ where: { id } });
-      if (+vigente.inicio !== +atual.inicio || +vigente.fim !== +atual.fim || vigente.status !== atual.status || vigente.barbeiroId !== atual.barbeiroId || vigente.cadeiraId !== atual.cadeiraId) throw conflitoHorario();
-      await conferirSemReservaAdicional(tx, id, vigente.ocupaAgenda);
-      await conferirAntecipadoParaRemarcar(tx, vigente.adicionalDeId ?? id);
-      await validarHorarioCliente(tx, atual.clienteId, { inicio, fim }, [id]);
-      if (vigente.adicionalDeId && vigente.origem === "SITE" || await tx.agendamento.count({ where: { adicionalDeId: id, origem: "SITE", status: { not: "CANCELADO" } } })) throw new ErroNegocio("Este horário tem serviços agendados em conjunto. Cancele e reagende todos os serviços para alterar o horário.", 422, "alteracao_multiplos");
-      await validarEncaixe(tx, barbeiroId, { inicio, fim }, {
-        fuso: cfg.fuso,
-        intervaloEntreClientes: cfg.intervaloEntreClientes,
-        ignorarAgendamentoId: id,
-      });
-      await validarCadeira(tx, cadeiraId, { inicio, fim }, id, cfg.intervaloEntreClientes);
-      if (servicoId === vigente.servicoId && (inicio !== +vigente.inicio || barbeiroId !== vigente.barbeiroId)) {
-        await revalidarCoberturaEquipe(tx, vigente, { barbeiroId, inicio, fuso: cfg.fuso });
-      }
-      const novo = await tx.agendamento.update({
-        where: { id },
-        data: {
-          cadeiraId,
-          inicio: new Date(inicio),
-          fim: new Date(fim),
-          barbeiroId,
-          servicoId,
-          ...(servicoId !== atual.servicoId
-            ? await (async () => {
-                const pr = await precificar({
-                  clienteId: atual.clienteId, servicoId, barbeiroId, inicio, precoBase: sb.precoCentavos,
-                  fuso: cfg.fuso, forcarAvulso: true, ignorarAgendamentoId: id, c: tx,
-                });
-                return { precoCentavos: pr.precoCentavos, assinaturaId: pr.assinaturaId };
-              })()
-            : {}),
-        },
-      });
-      await auditar(tx, ator.usuarioId, "alterar", "agendamento", id, {
-        de: { inicio: atual.inicio.toISOString(), fim: atual.fim.toISOString(), barbeiroId: atual.barbeiroId },
-        para: { inicio: novo.inicio.toISOString(), fim: novo.fim.toISOString(), barbeiroId, cadeiraId },
-        motivo: mud.motivo ?? null,
-      });
-      return novo;
-    });
-    publicar({
-      tipo: "agenda",
-      barbeiroIds: [...new Set([atual.barbeiroId, ag.barbeiroId])],
-      datas: [...new Set([dataLocal(atual.inicio, cfg.fuso), dataLocal(ag.inicio, cfg.fuso)])],
-    });
-    if (ag.inicio.getTime() !== atual.inicio.getTime()) void avisarMudanca(ag.id, "remarcado");
-    else if (ag.barbeiroId !== atual.barbeiroId) void avisarMudanca(ag.id, "transferido");
-    return ag;
-  } catch (e) {
-    if (ehConflitoNoBanco(e) || (e instanceof Error && e.message.includes("agendamentos_cadeira_sem_sobreposicao"))) throw conflitoHorario();
-    throw e;
-  }
-}
-
-export async function alterarStatus(id: string, status: StatusAgendamento, ator: Sessao, statusAnterior?: StatusAgendamento) {
-  const cfg = await configuracao();
-  const atual = await db.agendamento.findUnique({ where: { id } });
-  if (!atual) throw naoEncontrado("Agendamento");
+  conferirHorarioEsperado(atual, esperado);
   exigirGestaoBarbeiro(ator, atual.barbeiroId);
   if (atual.adicionalDeId && atual.origem === "SITE") throw new ErroNegocio("Este serviço pertence a um agendamento em grupo. Altere o atendimento principal.", 422, "alteracao_multiplos");
   if (atual.status === status) return atual;
@@ -309,7 +209,8 @@ export async function alterarStatus(id: string, status: StatusAgendamento, ator:
       await travarBarbeiro(tx, atual.barbeiroId);
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cliente:${atual.clienteId}`}))`;
       const vigente = await tx.agendamento.findUniqueOrThrow({ where: { id } });
-      if (vigente.status !== atual.status || +vigente.inicio !== +atual.inicio || +vigente.fim !== +atual.fim || vigente.barbeiroId !== atual.barbeiroId) throw conflitoHorario();
+      conferirHorarioEsperado(vigente, esperado);
+      if (vigente.status !== atual.status || +vigente.inicio !== +atual.inicio || +vigente.fim !== +atual.fim || vigente.barbeiroId !== atual.barbeiroId || vigente.clienteId !== atual.clienteId) throw conflitoHorario();
       if (vigente.adicionalDeId && vigente.origem === "SITE") throw new ErroNegocio("Este serviço pertence a um agendamento em grupo. Altere o atendimento principal.", 422, "alteracao_multiplos");
       if (vigente.status === "CANCELADO" && status !== "CANCELADO" && await tx.agendamento.count({ where: { adicionalDeId: id, origem: "SITE" } })) throw new ErroNegocio("Este grupo foi cancelado. Agende novamente todos os serviços.", 422, "alteracao_multiplos");
       if (vigente.ocupaAgenda && vigente.status === "CANCELADO") throw new ErroNegocio("Este adicional foi removido ou sua comanda foi cancelada. Lance um novo serviço na comanda aberta.", 409, "adicional_cancelado");
@@ -326,6 +227,7 @@ export async function alterarStatus(id: string, status: StatusAgendamento, ator:
       }
       if ((STATUS_ATIVOS as readonly string[]).includes(status) && !(STATUS_ATIVOS as readonly string[]).includes(atual.status)) {
         await validarEncaixe(tx, atual.barbeiroId, { inicio: +atual.inicio, fim: +atual.fim }, { fuso: cfg.fuso, intervaloEntreClientes: cfg.intervaloEntreClientes, ignorarAgendamentoId: id });
+        await validarHorarioCliente(tx, vigente.clienteId, { inicio: +vigente.inicio, fim: +vigente.fim }, [id]);
         await validarCadeira(tx, atual.cadeiraId, { inicio: +atual.inicio, fim: +atual.fim }, id, cfg.intervaloEntreClientes);
       }
       const novo = await tx.agendamento.update({ where: { id }, data: { status } });
@@ -342,7 +244,6 @@ export async function alterarStatus(id: string, status: StatusAgendamento, ator:
     }
     return ag;
   } catch (e) {
-    // Reativar um cancelado cujo horario ja foi ocupado.
     if (ehConflitoNoBanco(e) || (e instanceof Error && e.message.includes("agendamentos_cadeira_sem_sobreposicao"))) throw conflitoHorario();
     throw e;
   }

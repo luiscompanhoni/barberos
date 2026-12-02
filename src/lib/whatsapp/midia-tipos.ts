@@ -1,5 +1,5 @@
 export type MidiaRecebida = {
-  provedor: "cloud" | "evolution";
+  provedor: "cloud" | "direct" | "evolution";
   id: string;
   tipo: "audio" | "imagem" | "figurinha";
   mime?: string;
