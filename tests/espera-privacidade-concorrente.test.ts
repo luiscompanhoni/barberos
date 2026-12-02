@@ -95,8 +95,7 @@ async function alterar(acao: typeof acoes[number]) {
 
 describe("privacidade concorrente à entrega do aviso", () => {
   beforeEach(() => {
-    vi.clearAllMocks(); vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "false");
-    m.cliente = { id: "cliente", nome: "Fictício", telefone, usuarioId: "usuario", aceitaMensagens: true, excluidoEm: null };
+    vi.clearAllMocks();     m.cliente = { id: "cliente", nome: "Fictício", telefone, usuarioId: "usuario", aceitaMensagens: true, excluidoEm: null };
     m.estado = "ATIVA"; m.eventos = []; m.proximoDono = 0; m.travas.clear(); m.antesDaTrava = null; m.naFila = null;
     m.claim.mockResolvedValue({ id: "claim" }); m.canal.mockResolvedValue({ ok: true, erro: null });
   });

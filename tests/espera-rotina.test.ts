@@ -24,8 +24,7 @@ const pedido = { id: "espera", clienteId: "cliente", data: new Date("2026-11-11T
 
 describe("rotina dos pedidos de aviso", () => {
   beforeEach(() => {
-    vi.clearAllMocks(); vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "false");
-    m.quarentena.mockReturnValue(false); m.piloto.mockReturnValue(false); m.teste.mockReturnValue(false);
+    vi.clearAllMocks();     m.quarentena.mockReturnValue(false); m.piloto.mockReturnValue(false); m.teste.mockReturnValue(false);
     m.cliente.mockResolvedValue({ id: "cliente", excluidoEm: null });
     m.pedidos.mockResolvedValue([pedido]); m.perto.mockResolvedValue([]); m.atualizar.mockResolvedValue({ count: 1 });
     m.contar.mockImplementation(async q => q.where.id ? 1 : 0);
@@ -33,9 +32,8 @@ describe("rotina dos pedidos de aviso", () => {
     m.opcoes.mockResolvedValue([{ barbeiroId: "b", nome: "Profissional", inicio: "2026-11-11T17:00:00Z", minutos: 840 }]);
   });
   afterEach(() => vi.unstubAllEnvs());
-  it.each(["envios", "quarentena", "piloto", "teste"])("%s bloqueado não consome chave nem altera o pedido", async bloqueio => {
-    if (bloqueio === "envios") vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
-    else m[bloqueio as "quarentena" | "piloto" | "teste"].mockReturnValue(true);
+  it.each(["quarentena", "piloto", "teste"])("%s bloqueado não consome chave nem altera o pedido", async bloqueio => {
+    m[bloqueio as "quarentena" | "piloto" | "teste"].mockReturnValue(true);
     expect(await processarEsperas(agora)).toBe(0);
     expect(m.pedidos).not.toHaveBeenCalled(); expect(m.atualizar).not.toHaveBeenCalled(); expect(m.enviar).not.toHaveBeenCalled();
   });

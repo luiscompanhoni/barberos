@@ -11,8 +11,7 @@ let emAndamento: Promise<void> | undefined;
 
 async function atualizar() {
   if (provedorWhatsApp() !== "evolution" || quarentenaRestauracao()) return;
-  const podeAtender = !testeEquipeAtivo() && process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true" &&
-    process.env.WHATSAPP_ATENDIMENTO_IA_PAGA === "true" &&
+  const podeAtender = !testeEquipeAtivo() && process.env.WHATSAPP_ATENDIMENTO_IA_PAGA === "true" &&
     Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
   const ativo = podeAtender && (await configuracao()).botAtivo &&
     (!recursoPiloto() || atendimentoAposPiloto(await estadoPiloto()));

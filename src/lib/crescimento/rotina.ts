@@ -37,7 +37,7 @@ export function diaFalado(data: string, hoje: string) {
 
 export async function processarEsperas(agora: number, opts: { clienteIds?: string[] } = {}) {
   // Não consumir a chave do aviso nem marcar AVISADA enquanto o canal está bloqueado.
-  if (quarentenaRestauracao() || recursoPiloto() || testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") return 0;
+  if (quarentenaRestauracao() || recursoPiloto() || testeEquipeAtivo()) return 0;
   const cfg = await configuracao();
   const hoje = dataLocal(agora, cfg.fuso);
   const hojeDb = new Date(`${hoje}T00:00:00Z`);
@@ -109,7 +109,7 @@ export async function processarEsperas(agora: number, opts: { clienteIds?: strin
       }
       await travarPreferencia(tx, e.cliente.telefone);
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`espera:${e.clienteId}`}))`;
-      if (quarentenaRestauracao() || recursoPiloto() || testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") return false;
+      if (quarentenaRestauracao() || recursoPiloto() || testeEquipeAtivo()) return false;
       if (!await tx.esperaHorario.count({ where: { id: e.id, status: "ATIVA", cliente: { aceitaMensagens: true, excluidoEm: null, telefone: e.cliente.telefone } } })) return false;
       if (!await enviarAutomacao({ tipo: "ESPERA_HORARIO", chave: e.id, clienteId: e.clienteId, telefone: e.cliente.telefone, texto })) return false;
       const r = await tx.esperaHorario.updateMany({ where: { id: e.id, status: "ATIVA" }, data: { status: "AVISADA", avisadaEm: new Date(agora) } });

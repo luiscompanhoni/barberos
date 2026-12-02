@@ -12,7 +12,6 @@ import { apagarCandidaturasVencidas } from "@/lib/recrutamento/servico";
 import { configuracao } from "@/lib/agenda/carregar";
 import { dataLocal, minParaHhmm, minutosLocal } from "@/lib/agenda/tempo";
 import { processarCampanhas } from "@/lib/campanhas/servico";
-import { loteAutorizadoConfigurado } from "@/lib/campanhas/lote-autorizado";
 import { db } from "@/lib/db";
 import { processarConvitesAvaliacao } from "@/lib/avaliacoes/automacao";
 import { processarRecompras } from "@/lib/recompras/rotina";
@@ -45,10 +44,6 @@ export async function rodarAutomacoes(agora = Date.now(), opts: { clienteIds?: s
   } catch { console.error("[notificacoes] Falha na rotina de avisos do aplicativo."); }
   if (somenteAtendimentoWhatsApp()) return cont;
   await registrarAbandonosRoleta(agora, opts).catch(() => console.error("[roleta] Falha ao medir jornadas sem continuidade."));
-  if (process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") {
-    if (loteAutorizadoConfigurado()) cont.campanha = await processarCampanhas(agora, opts);
-    return cont;
-  }
   const cfg = await configuracao();
   const so = opts.clienteIds ? { clienteId: { in: opts.clienteIds } } : {};
   const comercial = horarioComercial(agora, cfg.fuso);
@@ -181,7 +176,6 @@ export function agendarAutomacoes() {
       await sincronizarDisponibilidadeAtendimento();
       const r = await rodarAutomacoes();
       if (somenteAtendimentoWhatsApp()) return;
-      if (process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") return;
       // Checklist da equipe (lista da manha e resumo da noite).
       const ck = await (await import("@/lib/checklist/servico")).rodarChecklist().catch((e) => {
         console.error("[checklist] falhou:", e);

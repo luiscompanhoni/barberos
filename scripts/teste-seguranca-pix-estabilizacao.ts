@@ -4,7 +4,7 @@ async function main() {
   if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || !["postgres:", "postgresql:"].includes(url.protocol)
     || url.port !== "55439" || url.pathname !== "/barberos_ci_local_seguranca_estabilizacao") throw new Error("Banco local exclusivo obrigatório.");
   process.env.RH_PIX_ENCRYPTION_KEY = Buffer.alloc(32, 71).toString("base64"); // Exclusivamente fixture deste banco.
-  process.env.WHATSAPP_ENVIOS_BLOQUEADOS = "true"; process.env.AMBIENTE = "homologacao";
+  process.env.WHATSAPP_PROVIDER = "simulador"; process.env.AMBIENTE = "homologacao";
   globalThis.fetch = async () => { throw new Error("Rede externa bloqueada."); };
   const { db } = await import("@/lib/db");
   const { migrarPixLegado } = await import("@/lib/rh/pix-migracao");

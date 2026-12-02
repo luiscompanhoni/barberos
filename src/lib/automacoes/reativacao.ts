@@ -8,8 +8,7 @@ import { enviarAutomacao } from "./enviar";
 import { aberturaReativacao } from "./regras";
 
 export function canalDaReativacaoAtivo(botAtivo: boolean) {
-  return botAtivo && !testeEquipeAtivo() && process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true" &&
-    (provedorWhatsApp() === "simulador" || process.env.WHATSAPP_ATENDIMENTO_IA_PAGA === "true");
+  return botAtivo && !testeEquipeAtivo() && (provedorWhatsApp() === "simulador" || process.env.WHATSAPP_ATENDIMENTO_IA_PAGA === "true");
 }
 
 /** A próxima etapa só é tratada pelo bot quando chegar uma mensagem do cliente. */

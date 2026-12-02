@@ -12,7 +12,6 @@ import { receberMensagem } from "@/lib/bot/processar";
 const telefone = "5547999990000";
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "false");
   vi.stubEnv("WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "false");
   vi.stubEnv("WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "true");
   vi.stubEnv("WHATSAPP_ATENDIMENTO_APOS_PILOTO", "true");
@@ -25,13 +24,6 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("atendimento sem IA paga após piloto", () => {
-  it("bloqueio geral encaminha sem consultar piloto ou modelo", async () => {
-    vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
-    await receberMensagem({ telefone, texto: "oi" });
-    expect(m.entrada).toHaveBeenCalled();
-    expect(m.encaminhar).toHaveBeenCalledWith("conversa", expect.stringContaining("equipe da Black"));
-    for (const fn of [m.piloto, m.cfg, m.update, m.enviar, m.modelo, m.entrevista]) expect(fn).not.toHaveBeenCalled();
-  });
   it("encaminha um webhook atrasado da Cloud sem tratar a entrada como janela nova", async () => {
     const timestampCloud = Date.now() - 25 * 3_600_000;
     m.entrada.mockResolvedValue({ id: "conversa", telefone, estado: "BOT", ultimaEntradaEm: new Date(timestampCloud) });

@@ -75,7 +75,6 @@ describe.skipIf(!habilitado)("oferta de dezembro com PostgreSQL", () => {
     vi.stubEnv("OFERTA_DEZEMBRO_ATIVA", "true");
     vi.stubEnv("OFERTA_DEZEMBRO_MODO", "homologacao");
     vi.stubEnv("OFERTA_DEZEMBRO_LIMITE_USOS", "1");
-    vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
     vi.stubEnv("PAGAMENTOS_COBRANCAS_REAIS_BLOQUEADAS", "true");
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(agora);

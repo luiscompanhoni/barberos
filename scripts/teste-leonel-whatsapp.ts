@@ -9,7 +9,7 @@ import { telefoneCanonico } from "@/lib/whatsapp/webhook";
 
 async function enviarAbertura() {
   const telefone = destinoTesteIndividual();
-  if (!telefone || process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true" ||
+  if (!telefone ||
       process.env.WHATSAPP_ATENDIMENTO_IA_PAGA !== "false" || process.env.WHATSAPP_ATENDIMENTO_APOS_PILOTO !== "false" ||
       process.env.PAGAMENTOS_COBRANCAS_REAIS_BLOQUEADAS !== "true" || provedorWhatsApp() !== "evolution" ||
       !await destinatarioTesteEquipe(telefone) || await estadoEvolution() !== "conectado") {

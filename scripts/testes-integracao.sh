@@ -19,9 +19,9 @@ for t in $(node -e 'console.log(Object.keys(require("./package.json").scripts).f
   elif [ "$t" = "teste:agenda:cliente" ] || [ "$t" = "teste:anotacoes" ]; then
     saida=$(DATABASE_URL="$DATABASE_URL_ANOTACOES" PAGAMENTOS_PROVIDER=simulado WHATSAPP_PROVIDER=simulador OTP_PROVIDER=console npm run -s "$t" 2>&1)
   elif [ "$t" = "teste:avisos-etiquetas" ]; then
-    saida=$(DATABASE_URL="$DATABASE_URL_AVISOS_ETIQUETAS" PAGAMENTOS_PROVIDER=simulado WHATSAPP_PROVIDER=simulador WHATSAPP_ENVIOS_BLOQUEADOS=true BARBEROS_QUARENTENA_RESTAURACAO=true OTP_PROVIDER=console npm run -s "$t" 2>&1)
+    saida=$(DATABASE_URL="$DATABASE_URL_AVISOS_ETIQUETAS" PAGAMENTOS_PROVIDER=simulado WHATSAPP_PROVIDER=simulador BARBEROS_QUARENTENA_RESTAURACAO=true OTP_PROVIDER=console npm run -s "$t" 2>&1)
   elif [ "$t" = "teste:assinaturas:registro-manual" ]; then
-    saida=$(DATABASE_URL="$DATABASE_URL_REGISTRO_MANUAL" PAGAMENTOS_PROVIDER=simulado WHATSAPP_PROVIDER=simulador WHATSAPP_ENVIOS_BLOQUEADOS=true OTP_PROVIDER=console npm run -s "$t" 2>&1)
+    saida=$(DATABASE_URL="$DATABASE_URL_REGISTRO_MANUAL" PAGAMENTOS_PROVIDER=simulado WHATSAPP_PROVIDER=simulador OTP_PROVIDER=console npm run -s "$t" 2>&1)
   elif [ "$t" = "teste:historico" ]; then
     saida=$(DATABASE_URL="${DATABASE_URL_HISTORICO:-}" npm run -s "$t" 2>&1)
   elif [ "$t" = "teste:agentes" ]; then

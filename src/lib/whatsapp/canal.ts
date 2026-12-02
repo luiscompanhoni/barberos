@@ -72,7 +72,7 @@ async function postarCloud(corpo: Record<string, unknown>): Promise<ResultadoEnv
  */
 export async function enviarTexto(para: string, texto: string, digitandoMs = 0, origem = "PADRAO", previaRoleta = false): Promise<ResultadoEnvio> {
   const teste = await envioTesteEquipe(para, origem);
-  if ((testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") && !teste) throw new Error("Envios de mensagens bloqueados nesta publicação.");
+  if (testeEquipeAtivo() && !teste) throw new Error("Envios de mensagens bloqueados nesta publicação.");
   await reservarEnvioPiloto(para, origem);
   return entregarTexto(para, texto, digitandoMs, previaRoleta);
 }
@@ -111,7 +111,6 @@ export async function enviarTextoLoteAutorizado(envioId: string, conversa: Conve
 
 export async function enviarTemplate(para: string, t: TemplateWhatsApp, origem: "TEMPLATE" | "CAMPANHA" | "PAGAMENTO_CONFIRMADO" = "TEMPLATE"): Promise<ResultadoEnvio> {
   if (testeEquipeAtivo()) throw new Error("Templates bloqueados durante o teste da equipe.");
-  if (process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") throw new Error("Envios de mensagens bloqueados nesta publicação.");
   await reservarEnvioPiloto(para, origem);
   return entregarTemplate(para, t);
 }

@@ -11,7 +11,7 @@ function destinoLocal() {
 async function main() {
   destinoLocal();
   process.env.AMBIENTE = "homologacao"; process.env.WHATSAPP_PROVIDER = "simulador"; process.env.OTP_PROVIDER = "console";
-  process.env.WHATSAPP_ENVIOS_BLOQUEADOS = "true"; process.env.WHATSAPP_ATENDIMENTO_IA_PAGA = "false";
+  process.env.WHATSAPP_ATENDIMENTO_IA_PAGA = "false";
   globalThis.fetch = async () => { throw new Error("Rede externa bloqueada no teste de segurança."); };
   const { db } = await import("@/lib/db");
   const { entrarComSenha, trocarPropriaSenha, redefinirSenhaTemporaria } = await import("@/lib/auth/acesso");
