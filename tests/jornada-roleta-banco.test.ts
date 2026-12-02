@@ -78,7 +78,7 @@ describe.skipIf(!habilitado)("jornada da roleta com PostgreSQL e WhatsApp simula
     vi.stubEnv("WHATSAPP_PROVIDER", "simulador");
     vi.stubEnv("WHATSAPP_ROLETA_NUDGE_HORAS", "4");
     vi.stubEnv("SITE_URL", "https://black.exemplo.test");
-    for (const flag of ["BARBEROS_QUARENTENA_RESTAURACAO", "WHATSAPP_ENVIOS_BLOQUEADOS", "WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO",
+    for (const flag of ["BARBEROS_QUARENTENA_RESTAURACAO", "WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO",
       "WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "WHATSAPP_ATENDIMENTO_IA_PAGA", "WHATSAPP_ATENDIMENTO_APOS_PILOTO", "RECRUTAMENTO_ENTREVISTAS_WHATSAPP_ATIVO",
       "WHATSAPP_ROLETA_ACOMPANHAMENTO_ATIVO", "WHATSAPP_ROLETA_UPSELL_ATIVO"]) vi.stubEnv(flag, "false");
   });
@@ -116,15 +116,6 @@ describe.skipIf(!habilitado)("jornada da roleta com PostgreSQL e WhatsApp simula
     expect(ficha.expiraEm).toEqual(new Date(+oferta + jogo.validadeDias * 24 * HORA));
   });
 
-  it("mede abandono com a trilha desligada, sem enviar nem reservar tentativa", async () => {
-    const c = await cliente();
-    const jogadaId = await girar(c.id);
-    await envelhecerGiro(jogadaId);
-    vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
-    await rodarAutomacoes(Date.now(), { clienteIds: [c.id] });
-    expect(await lerJornada(jogadaId)).toMatchObject({ semContinuidadeEm: expect.any(Date), nudgeTentadoEm: null, nudgeEnviadoEm: null });
-    expect(await falas(c.telefone)).toEqual([]);
-  });
 
   it("manda um nudge concorrente por cliente e não atribui resposta a um aviso mais novo", async () => {
     vi.stubEnv("WHATSAPP_ROLETA_ACOMPANHAMENTO_ATIVO", "true");
@@ -143,7 +134,7 @@ describe.skipIf(!habilitado)("jornada da roleta com PostgreSQL e WhatsApp simula
     expect(await db.jornadaRoleta.count({ where: { clienteId: c.id, respondeuEm: { not: null } } })).toBe(0);
   });
 
-  it.each(["fora do horário", "cloud fora da janela", "opt-out", "humano", "bloqueio", "piloto"])("não tenta contato com %s", async motivo => {
+  it.each(["fora do horário", "cloud fora da janela", "opt-out", "humano", "piloto"])("não tenta contato com %s", async motivo => {
     vi.stubEnv("WHATSAPP_ROLETA_ACOMPANHAMENTO_ATIVO", "true");
     const c = await cliente();
     const jogadaId = await girar(c.id);
@@ -159,7 +150,6 @@ describe.skipIf(!habilitado)("jornada da roleta com PostgreSQL e WhatsApp simula
       const { id } = await obterConversa(c.telefone);
       await db.conversa.update({ where: { id }, data: { estado: "HUMANO" } });
     }
-    if (motivo === "bloqueio") vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
     if (motivo === "piloto") vi.stubEnv("WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "true");
     expect(await rodarNudgesRoleta(agora + (motivo === "fora do horário" ? 12 * HORA : 0), cfg, opcoes)).toBe(0);
     expect(await lerJornada(jogadaId)).toMatchObject({ nudgeTentadoEm: null, nudgeEnviadoEm: null });

@@ -14,7 +14,6 @@ beforeEach(() => {
   vi.stubEnv("EVOLUTION_INSTANCIA", "teste");
   vi.stubEnv("WHATSAPP_PROVIDER", "evolution");
   vi.stubEnv("WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "false");
-  vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "false");
   vi.stubEnv("WHATSAPP_ATENDIMENTO_IA_PAGA", "true");
   vi.stubEnv("ANTHROPIC_API_KEY", "simulada");
   vi.stubEnv("WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO", "false");
@@ -64,14 +63,11 @@ it("publica disponibilidade geral quando pode atender e sinaliza a saída ao des
   ]);
 });
 
-it("mantém a presença da conta sem alteração no piloto, no bloqueio ou no simulador", async () => {
+it("mantém a presença da conta sem alteração no teste da equipe ou no simulador", async () => {
   m.cfg.mockResolvedValue({ botAtivo: true });
   vi.stubEnv("WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "true");
   await sincronizarDisponibilidadeAtendimento();
   vi.stubEnv("WHATSAPP_ATENDIMENTO_TESTE_EQUIPE", "false");
-  vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "true");
-  await sincronizarDisponibilidadeAtendimento();
-  vi.stubEnv("WHATSAPP_ENVIOS_BLOQUEADOS", "false");
   vi.stubEnv("WHATSAPP_PROVIDER", "simulador");
   await sincronizarDisponibilidadeAtendimento();
   expect(m.transporte).not.toHaveBeenCalled();

@@ -10,6 +10,6 @@ export function descreverData(data: string) {
 }
 
 export function descreverLembrete(ag: { inicio: Date; criadoEm: Date; status: string }, minutos: number, aceitaMensagens: boolean, jornada = false) {
-  const podeAvisar = aceitaMensagens && process.env.WHATSAPP_ENVIOS_BLOQUEADOS !== "true" && (!recursoPiloto() || jornada) && !temJanela24h();
+  const podeAvisar = aceitaMensagens && (!recursoPiloto() || jornada) && !temJanela24h();
   return avisoAoReservar({ inicio: +ag.inicio, criadoEm: +ag.criadoEm, status: ag.status }, Date.now(), jornada ? 90 : minutos, podeAvisar);
 }

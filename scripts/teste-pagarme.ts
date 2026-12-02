@@ -5,7 +5,6 @@ process.env.PAGAMENTOS_PROVIDER = "pagarme";
 process.env.PAGARME_SECRET_KEY = "sk_test_falsa";
 process.env.WHATSAPP_PROVIDER = "simulador";
 process.env.WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO = "false";
-process.env.WHATSAPP_ENVIOS_BLOQUEADOS = "false";
 process.env.COBRANCA_LEGADA_WHATSAPP_ATIVA = "false";
 globalThis.fetch = async () => { throw new Error("Rede bloqueada no teste"); };
 const bancoTeste = new URL(process.env.DATABASE_URL ?? "http://invalid");

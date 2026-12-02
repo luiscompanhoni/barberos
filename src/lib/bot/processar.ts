@@ -91,7 +91,7 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
   const quarentena = quarentenaRestauracao();
   const roleta = !testeEquipe && !sinal.aborted && !quarentena && e.midia?.tipo !== "audio"
     ? await registrarEntradaJornadaRoleta(conversa, e.texto, optOut) : null;
-  if ((quarentena || testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") && !testeEquipe) {
+  if ((quarentena || testeEquipeAtivo()) && !testeEquipe) {
     return encaminhar(roleta?.tipo === "UPSELL" ? NOTA_UPSELL : undefined);
   }
   const estadoAtual = () => db.conversa.findUnique({ where: { id: conversa.id }, select: { estado: true, ultimaEntradaEm: true, recusaAutomaticas: true } });
@@ -286,7 +286,7 @@ async function processar(e: Entrada, opts: { modelo?: Modelo }, conversa: Conver
     if (!atual || atual.estado !== (resultado.passouParaHumano ? "HUMANO" : "BOT")) return false;
     if (atual.ultimaEntradaEm?.getTime() !== conversa.ultimaEntradaEm?.getTime() || (atual.recusaAutomaticas && !conversa.recusaAutomaticas)) return false;
     const equipeAgora = await destinatarioTesteEquipe(conversa.telefone);
-    if ((testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true") && !equipeAgora) return false;
+    if (testeEquipeAtivo() && !equipeAgora) return false;
     if (!equipeAgora && process.env.WHATSAPP_ATENDIMENTO_IA_PAGA !== "true" &&
         !(respostaDireta && process.env.WHATSAPP_ATENDIMENTO_APOS_PILOTO === "true")) return false;
     const pilotoAgora = await estadoPiloto();

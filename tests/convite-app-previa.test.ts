@@ -39,7 +39,6 @@ beforeEach(() => {
     EVOLUTION_URL: "https://evolution.invalid",
     EVOLUTION_API_KEY: "simulada",
     EVOLUTION_INSTANCIA: "teste",
-    WHATSAPP_ENVIOS_BLOQUEADOS: "false",
     WHATSAPP_ATENDIMENTO_TESTE_EQUIPE: "false",
     WHATSAPP_ATENDIMENTO_APOS_PILOTO: "true",
     WHATSAPP_PILOTO_ENTREVISTAS_HABILITADO: "false",

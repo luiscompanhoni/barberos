@@ -5,7 +5,7 @@ import { atendimentoAposPiloto, recursoPiloto } from "@/lib/whatsapp/piloto-regr
 import { destinoTesteIndividual, testeEquipeAtivo } from "@/lib/whatsapp/teste-equipe";
 
 export async function canalConviteAtivo(equipe = false) {
-  if (quarentenaRestauracao() || (!equipe && (testeEquipeAtivo() || process.env.WHATSAPP_ENVIOS_BLOQUEADOS === "true"))) return false;
+  if (quarentenaRestauracao() || (!equipe && testeEquipeAtivo())) return false;
   if (!equipe && process.env.WHATSAPP_ATENDIMENTO_IA_PAGA !== "true" && process.env.WHATSAPP_ATENDIMENTO_APOS_PILOTO !== "true") return false;
   if (!equipe && recursoPiloto() && !atendimentoAposPiloto(await estadoPiloto())) return false;
   return (await configuracao()).botAtivo || !!(equipe && destinoTesteIndividual());
