@@ -35,6 +35,11 @@ export const PERMISSOES = [
     papeis: ["GERENTE", "RECEPCAO"], padrao: ["GERENTE", "RECEPCAO"],
   },
   {
+    chave: "corrigir_pagamento", rotulo: "Corrigir forma de pagamento",
+    detalhe: "Ajustar o meio de pagamento lançado manualmente em comandas abertas ou fechadas.",
+    papeis: ["GERENTE"], padrao: ["GERENTE"],
+  },
+  {
     chave: "comissao", rotulo: "Alterar comissões",
     detalhe: "Regras de comissão, Receita de Assinaturas e comissão diferenciada.",
     papeis: ["GERENTE", "RECEPCAO"], padrao: [],

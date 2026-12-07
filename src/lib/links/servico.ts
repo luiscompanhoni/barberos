@@ -11,6 +11,7 @@ import { linkAbsoluto, novoTokenPublico } from "@/lib/assinaturas/cobrancas";
 import { auditar } from "@/lib/auditoria";
 import type { Sessao } from "@/lib/auth/sessao";
 import { resumoComanda } from "@/lib/comandas/regras";
+import { conferirGrupoDaComanda, VINCULO_AGENDA_COMANDA } from "@/lib/agenda/grupo-comanda";
 import { db } from "@/lib/db";
 import { ErroNegocio, naoEncontrado } from "@/lib/erros";
 import {
@@ -60,10 +61,11 @@ export async function criarLink(s: Sessao, p: {
       await tx.$queryRaw`SELECT 1 FROM comandas WHERE id = ${p.comandaId} FOR UPDATE`;
       const c = await tx.comanda.findUnique({
         where: { id: p.comandaId },
-        include: { itens: true, pagamentos: true, linksPagamento: { where: { status: "PENDENTE" } } },
+        include: { itens: { include: { agendamento: VINCULO_AGENDA_COMANDA } }, pagamentos: true, linksPagamento: { where: { status: "PENDENTE" } } },
       });
       if (!c) throw naoEncontrado("Comanda");
       if (c.status !== "ABERTA") throw new ErroNegocio("Essa comanda já foi fechada.");
+      conferirGrupoDaComanda(c.itens);
       if (c.pagamentos.some((pg) => pg.status === "AGUARDANDO")) {
         throw new ErroNegocio("Há uma cobrança na maquininha aguardando confirmação. Confira ou cancele antes de criar um link.", 409, "pagamento_pendente");
       }

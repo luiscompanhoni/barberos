@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { exigirSessao } from "@/lib/auth/sessao";
 import { adicionarServico } from "@/lib/comandas/adicional";
+import { corrigirFormaPagamento } from "@/lib/comandas/correcao-pagamento";
 import { modoMaquininha } from "@/lib/comandas/maquininha";
 import { comandaPosDoBarbeiro } from "@/lib/comandas/maquininha-acesso";
 import { schemaAcaoComanda } from "@/lib/comandas/schemas";
@@ -20,7 +21,7 @@ export const GET = rota(async (_req: Request, ctx: RouteContext<"/api/comandas/[
   return NextResponse.json({ comanda, maquininha, posDoBarbeiro });
 });
 
-/** Acoes na comanda: lancar produto/servico adicional/avulso, desconto, fechar, cancelar. */
+/** Ações operacionais e correções na comanda. */
 export const PATCH = rota(async (req: Request, ctx: RouteContext<"/api/comandas/[id]">) => {
   const s = await exigirSessao();
   const { id } = await ctx.params;
@@ -47,6 +48,9 @@ export const PATCH = rota(async (req: Request, ctx: RouteContext<"/api/comandas/
       break;
     case "cancelar":
       await cancelarComanda(s, id, b.motivo);
+      break;
+    case "corrigir_forma_pagamento":
+      await corrigirFormaPagamento(s, id, b);
       break;
   }
   return NextResponse.json({ comanda: await detalheComanda(id), resultado: extra });

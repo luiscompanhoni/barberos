@@ -14,6 +14,7 @@ import { devolverPremiosDaComanda } from "@/lib/jogos/comanda";
 import { cancelarAdicionalDoItem } from "./adicional";
 import { descricaoServico, erroNoPagamento, resumoComanda, valorCashback } from "./regras";
 import { travarBarbeiro } from "@/lib/agenda/agendamentos";
+import { conferirGrupoDaComanda, VINCULO_AGENDA_COMANDA } from "@/lib/agenda/grupo-comanda";
 import { conferirFechamentoReservado, conferirLinkEmVoo, conferirNovoTotal } from "./total-reservado";
 import { cancelarPendentesAgendados, publicarMudancasAgenda, travarAgendaComanda, validarConclusaoAgendada, validarRemocaoAgendada } from "./agenda-comanda";
 
@@ -21,7 +22,7 @@ type Tx = Prisma.TransactionClient;
 
 const INCLUIR = {
   cliente: { select: { id: true, nome: true, telefone: true } },
-  itens: { orderBy: { criadoEm: "asc" }, include: { produto: { select: { nome: true, categoria: true, estoque: true } } } },
+  itens: { orderBy: { criadoEm: "asc" }, include: { produto: { select: { nome: true, categoria: true, estoque: true } }, agendamento: VINCULO_AGENDA_COMANDA } },
   pagamentos: { orderBy: { criadoEm: "asc" } },
   linksPagamento: { where: { status: "PENDENTE" }, orderBy: { criadoEm: "asc" }, select: { id: true, token: true, valorCentavos: true, expiraEm: true, criadoEm: true, gatewayId: true, tentativaChave: true } },
 } satisfies Prisma.ComandaInclude;
@@ -88,8 +89,8 @@ export async function atendimentosSemComanda(desde: Date) {
 }
 
 /**
- * Abre uma comanda. Vindo de um atendimento da agenda, o servico ja entra como item;
- * se o cliente ja tem comanda aberta, o atendimento entra nela (ex.: corte + barba).
+ * O atendimento e seus adicionais compartilham uma comanda. Vendas avulsas no
+ * balcão só reaproveitam comandas sem vínculo com a agenda.
  */
 export async function abrirComanda(s: Sessao, a: { clienteId?: string | null; nomeAvulso?: string | null; agendamentoId?: string | null }) {
   const referencia = a.agendamentoId ? await db.agendamento.findUnique({ where: { id: a.agendamentoId }, select: { barbeiroId: true, clienteId: true } }) : null;
@@ -120,7 +121,10 @@ export async function abrirComanda(s: Sessao, a: { clienteId?: string | null; no
     }
     if (!clienteId && !a.nomeAvulso?.trim()) throw new ErroNegocio("Escolha o cliente ou digite um nome.");
 
-    const existente = clienteId ? await tx.comanda.findFirst({ where: { clienteId, status: "ABERTA" }, orderBy: { abertaEm: "desc" } }) : null;
+    const existente = !ag && clienteId ? await tx.comanda.findFirst({
+      where: { clienteId, status: "ABERTA", itens: { none: { agendamentoId: { not: null } } } },
+      orderBy: { abertaEm: "desc" },
+    }) : null;
     const comanda = existente ?? (await tx.comanda.create({ data: { clienteId, nomeAvulso: clienteId ? null : a.nomeAvulso!.trim(), abertaPorId: s.usuarioId } }));
     if (existente) await travar(tx, existente.id);
     if (ag) {
@@ -225,6 +229,7 @@ export async function lancarPagamento(
   p: { forma: FormaRecebimento; valorCentavos: number; status: "AGUARDANDO" | "PAGO"; id?: string },
 ) {
   const c = await travar(tx, comandaId);
+  conferirGrupoDaComanda(c.itens);
   const r = resumoComanda(c.itens, c.pagamentos, c.descontoCentavos);
   const erro = erroNoPagamento(p.forma, p.valorCentavos, r.falta);
   if (erro) throw new ErroNegocio(erro);
@@ -241,6 +246,7 @@ export async function fecharComanda(s: Sessao, comandaId: string) {
     await travarAgendaComanda(tx, comandaId);
     const c = await travar(tx, comandaId);
     if (c.itens.length === 0) throw new ErroNegocio("A comanda está vazia.");
+    conferirGrupoDaComanda(c.itens);
     conferirFechamentoReservado(c);
     await validarConclusaoAgendada(tx, c.itens.flatMap(i => i.agendamentoId ? [i.agendamentoId] : []));
     const res = resumoComanda(c.itens, c.pagamentos, c.descontoCentavos);

@@ -78,16 +78,19 @@ export async function movimentarCaixaNaTransacao(tx: Prisma.TransactionClient, s
 }
 
 export async function fecharCaixa(s: Sessao, contadoCentavos: number, observacao?: string | null) {
-  const c = await caixaAberto();
-  if (!c) throw new ErroNegocio("Não tem caixa aberto.", 409, "fechado");
-  const agora = new Date();
-  const r = await resumoCaixa({ ...c, fechadoEm: agora });
-  const diferenca = contadoCentavos - r.esperado;
-  if (diferenca !== 0 && !observacao?.trim()) {
-    throw new ErroNegocio(`O dinheiro contado ${diferenca > 0 ? "sobrou" : "faltou"} ${(Math.abs(diferenca) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}. Escreva uma observação para fechar.`, 422, "explicar_diferenca");
-  }
-  const resumo = { totais: r.totais, estornos: r.estornos, troco: r.troco, suprimentos: r.suprimentos, sangrias: r.sangrias, comandasFechadas: r.comandasFechadas, faturado: r.faturado, comandasAbertas: r.comandasAbertas };
   return db.$transaction(async (tx) => {
+    const c = await caixaAberto(tx);
+    if (!c) throw new ErroNegocio("Não tem caixa aberto.", 409, "fechado");
+    await tx.$queryRaw`SELECT 1 FROM caixas WHERE id = ${c.id} FOR UPDATE`;
+    const atual = await tx.caixa.findUniqueOrThrow({ where: { id: c.id } });
+    if (atual.status !== "ABERTO") throw new ErroNegocio("Esse caixa já foi fechado.", 409, "fechado");
+    const agora = new Date();
+    const r = await resumoCaixa({ ...atual, fechadoEm: agora }, tx);
+    const diferenca = contadoCentavos - r.esperado;
+    if (diferenca !== 0 && !observacao?.trim()) {
+      throw new ErroNegocio(`O dinheiro contado ${diferenca > 0 ? "sobrou" : "faltou"} ${(Math.abs(diferenca) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}. Escreva uma observação para fechar.`, 422, "explicar_diferenca");
+    }
+    const resumo = { totais: r.totais, estornos: r.estornos, troco: r.troco, suprimentos: r.suprimentos, sangrias: r.sangrias, comandasFechadas: r.comandasFechadas, faturado: r.faturado, comandasAbertas: r.comandasAbertas };
     const ok = await tx.caixa.updateMany({
       where: { id: c.id, status: "ABERTO" },
       data: {

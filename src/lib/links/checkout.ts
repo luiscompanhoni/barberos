@@ -5,6 +5,7 @@ import { dataLocal } from "@/lib/agenda/tempo";
 import { cpfValido } from "@/lib/assinaturas/regras";
 import { auditar } from "@/lib/auditoria";
 import type { Sessao } from "@/lib/auth/sessao";
+import { conferirGrupoDaComanda, VINCULO_AGENDA_COMANDA } from "@/lib/agenda/grupo-comanda";
 import { resumoComanda } from "@/lib/comandas/regras";
 import { db } from "@/lib/db";
 import { ErroNegocio, naoEncontrado } from "@/lib/erros";
@@ -46,7 +47,8 @@ export async function pagarLink(token: string, p: { forma: Exclude<FormaPagament
     if (fechado) throw new ErroNegocio(fechado, 409, atual.status === "PAGO" ? "ja_pago" : "fechado");
     exigirEmissaoDeCobranca(g.nome);
     if (atual.comandaId) {
-      const c = await tx.comanda.findUniqueOrThrow({ where: { id: atual.comandaId }, include: { itens: true, pagamentos: true } });
+      const c = await tx.comanda.findUniqueOrThrow({ where: { id: atual.comandaId }, include: { itens: { include: { agendamento: VINCULO_AGENDA_COMANDA } }, pagamentos: true } });
+      conferirGrupoDaComanda(c.itens);
       if (c.status !== "ABERTA" || c.pagamentos.some((pg) => pg.status === "AGUARDANDO") || resumoComanda(c.itens, c.pagamentos, c.descontoCentavos).falta < atual.valorCentavos) {
         throw new ErroNegocio("A comanda mudou ou tem outra cobrança pendente. Fale com a barbearia antes de pagar.", 409, "comanda_alterada");
       }

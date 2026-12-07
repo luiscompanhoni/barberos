@@ -19,6 +19,7 @@ import { adicionarServico } from "@/lib/comandas/adicional";
 import { configuracao } from "@/lib/agenda/carregar";
 import { instanteLocal } from "@/lib/agenda/tempo";
 import { abrirComanda, adicionarProduto, alterarItem, cancelarComanda, detalheComanda, fecharComanda } from "@/lib/comandas/servico";
+import { testarCorrecaoComanda } from "../tests/comanda-correcao.fluxo";
 
 const destino = new URL(process.env.DATABASE_URL ?? "http://invalido");
 const bancoDedicado = destino.port === "55439" && destino.username === "auditoria_teste"
@@ -94,6 +95,7 @@ async function main() {
   await limpar();
   const dono = await db.usuario.findFirstOrThrow({ where: { papel: "DONO" } });
   const s: Sessao = { usuarioId: dono.id, papel: "DONO", nome: dono.nome, barbeiroId: null, clienteId: null };
+  await testarCorrecaoComanda(s);
 
   // ---- estoque
   const cerveja = await db.produto.create({ data: { nome: "[teste] Cerveja", categoria: "BAR", precoCentavos: 1200, estoqueMinimo: 3 } });
@@ -118,6 +120,22 @@ async function main() {
   const { id } = await abrirComanda(s, { agendamentoId: ag.id });
   const denovo = await abrirComanda(s, { agendamentoId: ag.id });
   ok(denovo.id === id && !denovo.nova, "abrir de novo pelo mesmo atendimento volta na mesma comanda");
+  const outroInicio = new Date(+inicio + 7 * 86_400_000);
+  const outroCorte = await db.agendamento.create({
+    data: { barbeiroId: barbeiro.id, clienteId: cliente.id, servicoId: servico.id, inicio: outroInicio, fim: new Date(+outroInicio + 30 * 60_000), origem: "RECEPCAO", precoCentavos: 6500, status: "CONCLUIDO" },
+  });
+  const outraComanda = await abrirComanda(s, { agendamentoId: outroCorte.id });
+  ok(outraComanda.nova && outraComanda.id !== id, "outro corte do mesmo cliente abre comanda própria");
+  ok((await detalheComanda(id)).resumo.total === 5000 && (await detalheComanda(outraComanda.id)).resumo.total === 6500,
+    "cada comanda cobra somente seu atendimento");
+  const avulsa = await abrirComanda(s, { clienteId: cliente.id });
+  ok(avulsa.nova && (await abrirComanda(s, { clienteId: cliente.id })).id === avulsa.id, "venda de balcão reaproveita somente comanda avulsa");
+  const itemOutro = await db.itemComanda.update({ where: { agendamentoId: outroCorte.id }, data: { comandaId: id } });
+  const cobrarMisturada = await falha(() => registrarPagamento(s, id, pos("CREDITO", 11500)));
+  const fecharMisturada = await falha(() => fecharComanda(s, id));
+  ok([cobrarMisturada, fecharMisturada].every(e => e instanceof ErroNegocio && e.codigo === "comanda_multiplos_atendimentos"),
+    "comanda antiga com dois atendimentos independentes bloqueia nova cobrança e fechamento");
+  await db.itemComanda.update({ where: { id: itemOutro.id }, data: { comandaId: outraComanda.id } });
 
   await adicionarProduto(s, id, cerveja.id, 2);
   await adicionarProduto(s, id, cerveja.id, 1);

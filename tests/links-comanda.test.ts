@@ -53,6 +53,15 @@ describe("link da comanda e cobrança na maquininha", () => {
     expect(m.criar).not.toHaveBeenCalled();
   });
 
+  it("bloqueia nova cobrança por link em comanda antiga que misturou atendimentos", async () => {
+    const itens = ["primeiro-corte", "segundo-corte"].map(id => ({
+      quantidade: 1, precoUnitCentavos: 6000, agendamento: { id, adicionalDeId: null },
+    }));
+    m.comanda.mockResolvedValue({ ...base(), itens });
+    await expect(criar()).rejects.toMatchObject({ codigo: "comanda_multiplos_atendimentos", status: 409 });
+    expect(m.criar).not.toHaveBeenCalled();
+  });
+
   it("desconta pagamento recebido e link existente do valor disponível", async () => {
     m.comanda.mockResolvedValue({ ...base(),
       pagamentos: [{ forma: "DINHEIRO", valorCentavos: 1000, status: "PAGO" }],

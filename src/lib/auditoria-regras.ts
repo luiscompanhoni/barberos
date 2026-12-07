@@ -37,6 +37,7 @@ const ACOES: Record<string, string> = {
   cancelar_por_fechamento: "cancelou ao fechar a agenda", checklist_ajuste_pontos: "ajustou pontos", checklist_configurar: "configurou",
   checklist_novo_link: "gerou novo link", checklist_validado: "validou", checklist_re: "deu ré", checklist_desfazer_avaliacao: "desfez a avaliação",
   conciliar: "conferiu", conciliar_desfazer: "desfez a conferência", configurar: "configurou", confirmar_cliente: "confirmou (cliente)", criar: "criou",
+  corrigir_caixa: "corrigiu o fechamento", corrigir_forma_pagamento: "corrigiu a forma de pagamento",
   criar_link_pagamento: "criou", desconto: "mudou o desconto", despesa_criar: "lançou", despesa_editar: "editou", despesa_estornar: "estornou",
   despesa_excluir: "excluiu", despesa_pagar: "pagou", enviar_link_pagamento: "enviou", estorno_aprovado: "aprovou", estorno_direto: "estornou direto",
   estorno_executado: "executou", estorno_falhou: "falhou", estorno_manual: "marcou como feito por fora", estorno_pedido: "pediu", estorno_recusado: "recusou",

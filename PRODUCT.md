@@ -54,6 +54,7 @@ vai para a auditoria com o antes → depois. Acessos, Permissões, WhatsApp e Au
 | Usar o saldo do cliente | sim | sim | sim |
 | Cancelar assinaturas e mudar ofertas de retenção | não | não | — |
 | Mexer no caixa (abrir, fechar, sangria, suprimento) | sim | sim | — |
+| Corrigir a forma de pagamento lançada manualmente | sim | — | — |
 | Alterar comissões | não | não | — |
 | Folha e salários | não | não | — |
 | Excluir e desfazer lançamentos (comanda fechada, conta a pagar, despesa paga) | não | não | — |
@@ -112,11 +113,14 @@ A atualização de equipe acrescenta **Reuniões** (`/reunioes`), **Meu dia** (`
 - **Dezembro Grátis**: checkout de homologação para a oferta no cartão, com vagas, limite de serviços em dezembro,
   aceite do termo e fidelidade. O cronograma de janeiro em diante e a multa têm simulação local.
   [Regras e requisitos para ativação](docs/oferta-dezembro-gratis.md).
-- **Comandas e estoque**: uma comanda por cliente, aberta pelo atendimento (serviço com o preço certo, zero pelo
-  plano) ou avulsa no balcão. Produtos do bar/loja, item avulso e desconto (pela matriz), saldo do cliente como desconto, pagamento dividido (só dinheiro recebe a
+- **Comandas e estoque**: cada atendimento tem sua própria comanda, incluindo os adicionais do grupo. A venda
+  avulsa no balcão usa uma comanda separada. O serviço entra com o preço certo, inclusive quando coberto pelo plano.
+  Produtos do bar/loja, item avulso e desconto (pela matriz), saldo do cliente como desconto, pagamento dividido (só dinheiro recebe a
   mais e mostra troco), estoque baixa no fechamento. Todo saldo de estoque muda por movimento (entrada, venda,
   consumo, ajuste, perda, estorno) com autor e saldo depois; venda sem entrada deixa negativo e o painel avisa.
   Cancelar comanda fechada devolve os produtos; o dinheiro volta pelo estorno.
+  Dono e gerente podem corrigir a forma de um pagamento manual na própria comanda fechada. A correção
+  exige motivo, aparece na auditoria e atualiza os totais por forma do caixa da data original.
   **Serviço adicional** (`src/lib/comandas/adicional.ts`): serviço extra na comanda vira atendimento ligado ao
   principal (comissão, uso do plano e relatórios contam normal). Quem lança escolhe se o serviço reserva o próprio
   tempo na agenda (padrão) ou entra junto do atendimento, sem ocupar horário. O desconto de assinante em serviço

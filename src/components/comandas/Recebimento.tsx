@@ -4,12 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { Banknote, CreditCard, LoaderCircle, QrCode, X } from "lucide-react";
 import { BotaoEstorno, SeloEstorno } from "@/components/estornos/BotaoEstorno";
 import { api, centavosParaTexto, ErroApi, paraCentavos, reais } from "@/lib/cliente-api";
+import { pagamentoManualCorrigivel } from "@/lib/comandas/regras";
+import { CorrigirPagamento, type CorrecaoPagamento } from "./CorrigirPagamento";
 import { FORMAS, ROTULO_FORMA, type Comanda, type EstornoComanda, type Forma, type ModoMaquininha, type Pagamento } from "./tipos";
 
 const ICONE: Record<Forma, typeof CreditCard> = { PIX: QrCode, CREDITO: CreditCard, DEBITO: CreditCard, DINHEIRO: Banknote };
 
 /** Pagamentos lancados + formulario para receber (divide em quantas formas precisar). */
-export function Recebimento({ comanda, maquininha, gerente, posDoBarbeiro, aprovaEstorno, ocupado, onPagar, onAcaoPagamento, onEstorno }: {
+export function Recebimento({ comanda, maquininha, gerente, posDoBarbeiro, aprovaEstorno, ocupado, onPagar, onAcaoPagamento, onCorrigirPagamento, onEstorno }: {
   comanda: Comanda;
   maquininha: ModoMaquininha;
   gerente: boolean;
@@ -18,6 +20,7 @@ export function Recebimento({ comanda, maquininha, gerente, posDoBarbeiro, aprov
   ocupado: boolean;
   onPagar: (p: { forma: Forma; valorCentavos: number; naMaquininha: boolean; serial?: string; solicitacaoId?: string }, aoFalhar?: (e: unknown) => void) => Promise<boolean>;
   onAcaoPagamento: (id: string, acao: "cancelar" | "conferir" | "simular") => void;
+  onCorrigirPagamento?: (dados: CorrecaoPagamento) => Promise<boolean>;
   onEstorno?: () => void;
 }) {
   const r = comanda.resumo;
@@ -98,7 +101,7 @@ export function Recebimento({ comanda, maquininha, gerente, posDoBarbeiro, aprov
               podeSimular={gerente}
               // Desfazer lancamento errado (sem dinheiro): so quem aprova estornos. Devolver dinheiro e estorno.
               podeDesfazer={aprovaEstorno && p.status === "PAGO" && !p.antecipadoId && !p.linkPagamentoId && !p.estornadoCentavos && (!p.gatewayPedidoId || p.gatewayPedidoId.startsWith("sim_"))}
-              estornos={estornosDe(p)} podeEstornar={gerente} onEstorno={onEstorno} />
+              estornos={estornosDe(p)} podeEstornar={gerente} onEstorno={onEstorno} onCorrigirPagamento={onCorrigirPagamento} />
           ))}
         </ul>
       )}
@@ -155,11 +158,12 @@ export function Recebimento({ comanda, maquininha, gerente, posDoBarbeiro, aprov
   );
 }
 
-function LinhaPagamento({ p, aberta, maquininha, podeConferir, podeSimular, podeDesfazer, ocupado, onAcao, estornos, podeEstornar, onEstorno }: {
+function LinhaPagamento({ p, aberta, maquininha, podeConferir, podeSimular, podeDesfazer, ocupado, onAcao, estornos, podeEstornar, onEstorno, onCorrigirPagamento }: {
   p: Pagamento; aberta: boolean; maquininha: ModoMaquininha; podeDesfazer: boolean; ocupado: boolean;
   podeConferir: boolean; podeSimular: boolean;
   onAcao: (id: string, acao: "cancelar" | "conferir" | "simular") => void;
   estornos: EstornoComanda[]; podeEstornar: boolean; onEstorno?: () => void;
+  onCorrigirPagamento?: (dados: CorrecaoPagamento) => Promise<boolean>;
 }) {
   const Icone = ICONE[p.forma];
   const estornadoTotal = p.status === "CANCELADO" && !!p.estornadoEm;
@@ -192,6 +196,9 @@ function LinhaPagamento({ p, aberta, maquininha, podeConferir, podeSimular, pode
       )}
       {p.status === "PAGO" && p.nsu && <p className="mt-1 text-[11px] text-zinc-500">NSU {p.nsu}</p>}
       {!!p.estornadoCentavos && !estornadoTotal && <p className="mt-1 text-[11px] font-semibold text-red-700">Estornado {reais(p.estornadoCentavos)} (parcial)</p>}
+      {onCorrigirPagamento && !emAberto && pagamentoManualCorrigivel(p) && (
+        <CorrigirPagamento pagamento={p} ocupado={ocupado} onSalvar={onCorrigirPagamento} />
+      )}
       {estornos.length > 0 && (
         <ul className="mt-2 space-y-1 text-[11px]">
           {estornos.map((e) => (

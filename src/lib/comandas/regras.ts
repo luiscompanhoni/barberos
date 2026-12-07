@@ -11,6 +11,14 @@ export type PagamentoRegra = {
 /** O dinheiro chegou a entrar (pago, mesmo que estornado depois). Desfeito sem estorno nao conta. */
 export const foiRecebido = (p: Pick<PagamentoRegra, "status" | "estornadoEm">) => p.status === "PAGO" || (p.status === "CANCELADO" && !!p.estornadoEm);
 
+export function pagamentoManualCorrigivel(p: PagamentoRegra & {
+  gatewayPedidoId?: string | null; linkPagamentoId?: string | null; antecipadoId?: string | null;
+  nsu?: string | null; bandeira?: string | null;
+}) {
+  return p.status === "PAGO" && !p.estornadoCentavos && !p.estornadoEm
+    && !p.gatewayPedidoId && !p.linkPagamentoId && !p.antecipadoId && !p.nsu && !p.bandeira;
+}
+
 export function resumoComanda(itens: ItemRegra[], pagamentos: PagamentoRegra[], descontoCentavos = 0) {
   const subtotal = itens.reduce((s, i) => s + i.quantidade * i.precoUnitCentavos, 0);
   const desconto = Math.min(Math.max(0, descontoCentavos), subtotal);

@@ -227,6 +227,9 @@ export function ComandaTela({ id, papel }: { id: string; papel: string }) {
                 ocupado={ocupado}
                 onPagar={(p, aoFalhar) => executar(`/api/comandas/${id}/pagamentos`, p, "POST", aoFalhar)}
                 onAcaoPagamento={(pid, acao) => executar(`/api/comandas/pagamentos/${pid}`, { acao })}
+                onCorrigirPagamento={pode.corrigir_pagamento && c.status !== "CANCELADA"
+                  ? (dados) => executar(`/api/comandas/${id}`, { acao: "corrigir_forma_pagamento", ...dados })
+                  : undefined}
                 onEstorno={carregar}
               />
               {papel === "BARBEIRO" && maquininha === "stone" && aberta && r.falta > 0 && !posDoBarbeiro && (

@@ -17,6 +17,8 @@ export const schemaMovimento = z.object({
   motivo: z.string().trim().max(200).nullish(),
 });
 
+const formaRecebimento = z.enum(["DINHEIRO", "PIX", "CREDITO", "DEBITO"]);
+
 export const schemaAcaoComanda = z.discriminatedUnion("acao", [
   z.object({ acao: z.literal("produto"), produtoId: z.string().min(1), quantidade: z.number().int().min(1).max(999).default(1) }),
   z.object({ acao: z.literal("avulso"), descricao: z.string().trim().min(2).max(80), precoCentavos: z.number().int().min(0).max(100_000_00), quantidade: z.number().int().min(1).max(999).default(1) }),
@@ -25,10 +27,14 @@ export const schemaAcaoComanda = z.discriminatedUnion("acao", [
   z.object({ acao: z.literal("fechar") }),
   z.object({ acao: z.literal("saldo") }),
   z.object({ acao: z.literal("cancelar"), motivo: z.string().trim().min(2).max(200) }),
+  z.object({
+    acao: z.literal("corrigir_forma_pagamento"), pagamentoId: z.string().min(1).max(80),
+    formaAnterior: formaRecebimento, forma: formaRecebimento, motivo: z.string().trim().min(2).max(200),
+  }),
 ]);
 
 export const schemaPagamento = z.object({
-  forma: z.enum(["DINHEIRO", "PIX", "CREDITO", "DEBITO"]),
+  forma: formaRecebimento,
   valorCentavos: z.number().int().min(1).max(100_000_00),
   naMaquininha: z.boolean().default(true),
   // Qual maquininha (numero de serie); sem informar, usa a primeira configurada.
