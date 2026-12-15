@@ -77,6 +77,17 @@ const FORMA: Record<string, FormaPagamento> = { pix: "PIX", creditcard: "CARTAO"
 
 const PAGOS = ["captured", "payedBoleto", "payedPix", "payExternal", "free", "lessValueBoleto", "moreValueBoleto", "paidDuplicityBoleto"];
 const ABERTOS = ["notSend", "authorized", "pendingBoleto", "pendingPix"];
+const ESTADOS_CONHECIDOS = new Set([...PAGOS, ...ABERTOS, "reversed", "chargeback", "cancel", "cancelByContract", "denied", "notCompensated", "unavailablePix"]);
+
+function validarTransacaoDeContrato(t: Transacao) {
+  const data = new Date(`${t.payday}T00:00:00Z`);
+  if (!Number.isSafeInteger(t.galaxPayId) || t.galaxPayId <= 0 ||
+    !Number.isSafeInteger(t.value) || t.value < 0 ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(t.payday ?? "") || !Number.isFinite(+data) ||
+    data.toISOString().slice(0, 10) !== t.payday || !ESTADOS_CONHECIDOS.has(t.status)) {
+    throw new Error("Celcash: transação com valor, vencimento, identificador ou situação não conferível.");
+  }
+}
 
 /** Status da Celcash -> status interno. Em aberto depois do vencimento conta como atrasada. */
 export function traduzirStatus(status: string, vencimento: string, hoje: string): CobrancaGateway["status"] {
@@ -167,7 +178,8 @@ export function converterCobrancasDaAssinatura(a: Assinatura, id: string): Cobra
   }
   const ids = new Set<number>();
   return a.Transactions.map((t) => {
-    if (!Number.isSafeInteger(t.galaxPayId) || t.galaxPayId <= 0 || ids.has(t.galaxPayId) ||
+    validarTransacaoDeContrato(t);
+    if (ids.has(t.galaxPayId) ||
       (t.subscriptionGalaxPayId != null && t.subscriptionGalaxPayId !== a.galaxPayId) ||
       (t.Subscription != null && t.Subscription.galaxPayId !== a.galaxPayId)) {
       throw new Error("Celcash: transação duplicada ou vínculo com contrato divergente.");
@@ -226,6 +238,7 @@ export const celcash: Gateway = {
     const r = await chamar<{ Transactions: Transacao[] }>("GET", `/transactions?galaxPayIds=${encodeURIComponent(semPrefixo(id, PREFIXO.transacao))}&startAt=0&limit=1`);
     const t = r.Transactions?.find((item) => String(item.galaxPayId) === semPrefixo(id, PREFIXO.transacao));
     if (!t) throw new Error(`Celcash: transação ${id} não encontrada ou divergente.`);
+    validarTransacaoDeContrato(t);
     if (t.Subscription && t.subscriptionGalaxPayId != null && t.Subscription.galaxPayId !== t.subscriptionGalaxPayId) {
       throw new Error("Celcash: vínculo da transação com o contrato divergente.");
     }
