@@ -72,15 +72,16 @@ export async function situacaoDoCliente(clienteId: string, c: typeof db | Prisma
   });
   const fimManual = fimDoCicloManual(a);
   const manualForaDaVigencia = fimManual !== null && (!a.cicloInicio || a.cicloInicio.getTime() > agora || fimManual < hoje);
+  const statusEfetivo = a.status === "ATIVA" && (manualForaDaVigencia || vencida) ? "ATRASADA" as const : a.status;
   return {
-    assinatura: a.status === "ATIVA" && manualForaDaVigencia ? { ...a, status: "ATRASADA" as const } : a,
+    assinatura: statusEfetivo !== a.status ? { ...a, status: statusEfetivo } : a,
     pausada,
-    // Pausado: nao usa o plano ate a pausa acabar.
+    // Vencimentos são datas civis; a tolerância acaba à meia-noite no fuso da barbearia.
     valida: !manualForaDaVigencia && !pausada && assinaturaValida({
-      status: a.status,
+      status: statusEfetivo,
       vencimentoMaisAntigoEmAberto: vencida?.vencimento.getTime() ?? null,
       toleranciaDias: cfg.toleranciaAtrasoDias,
-      agora,
+      agora: Date.parse(`${hoje}T00:00:00Z`),
     }),
     cobrancaEmAberto: aberta ? { ...aberta, link: linkAbsoluto(aberta.link) } : null,
   };
