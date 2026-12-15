@@ -47,10 +47,11 @@ export function prepararRecebimentoHistorico(fonte: TransacaoHistorica, moviment
   if (tinhaProva && pendencia && (em || fonte.pagoForaDoGateway)) throw conflito();
   if (pendencia && importar) throw new ErroNegocio(pendencia, 409, "recebimento_historico_pendente");
   const referenciaMovimento = { id: movimento.id, fonte: movimento.fonte, idExterno: movimento.idExterno, transacaoId: movimento.transacaoId };
-  const evidenciaSha256 = hashConferencia({ versao: 1, fonte: { id: fonte.id, contratoId: fonte.contratoId, status: fonte.status, pagamentoEfetivoEm: em, pagoForaDoGateway: fonte.pagoForaDoGateway ?? false }, movimento: { ...referenciaMovimento, tipo: movimento.tipo, valorCentavos: movimento.valorCentavos, creditoEm: movimento.data, brutoHash: hashConferencia(movimento.bruto) } });
+  const campoData = fonte.campoDataPagamento ?? "Transactions.paydayDateDateTime";
+  const evidenciaSha256 = hashConferencia({ versao: 1, fonte: { id: fonte.id, contratoId: fonte.contratoId, status: fonte.status, pagamentoEfetivoEm: em, campoData, pagoForaDoGateway: fonte.pagoForaDoGateway ?? false }, movimento: { ...referenciaMovimento, tipo: movimento.tipo, valorCentavos: movimento.valorCentavos, creditoEm: movimento.data, brutoHash: hashConferencia(movimento.bruto) } });
   const prova = {
     versao: 1, fonte: "conciliacao", fonteGateway: "celcash", referencia: cobranca.gatewayId, status: fonte.status,
-    campoValor: "MovimentoExterno.valorCentavos (Balances.value)", campoData: "Transactions.paydayDateDateTime",
+    campoValor: "MovimentoExterno.valorCentavos (Balances.value)", campoData,
     valorCentavos: movimento.valorCentavos, em: em!, movimentosExternos: [referenciaMovimento], evidenciaSha256,
   } satisfies Prisma.InputJsonObject;
   // Ausência atual do campo não destitui uma prova completa anterior da mesma origem.

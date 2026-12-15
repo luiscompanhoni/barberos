@@ -7,7 +7,7 @@
  */
 import type { FormaPagamento } from "@prisma/client";
 import type { CobrancaAvulsa, CobrancaGateway, Gateway } from "./gateway";
-import { centavosValidos, instanteRecebimento } from "./recebimento";
+import { centavosValidos, instantePagamentoCelcash } from "./recebimento";
 import { exigirEmissaoDeCobranca } from "./bloqueio-cobranca";
 
 const ESCOPOS = "customers.read customers.write subscriptions.read subscriptions.write charges.read charges.write transactions.read transactions.write";
@@ -92,8 +92,8 @@ const hojeSp = () => new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0,
 export function converter(t: Transacao, a: Pick<Assinatura, "paymentLink" | "mainPaymentMethodId"> | null): CobrancaGateway {
   const forma = a ? FORMA[a.mainPaymentMethodId] ?? null : t.Pix?.qrCode ? "PIX" : null;
   const status = traduzirStatus(t.status, t.payday, hojeSp());
-  const pagaEm = t.paydayDateDateTime && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/.test(t.paydayDateDateTime) ? instanteRecebimento(t.paydayDateDateTime) : null;
-  const comprovado = ["captured", "payedBoleto", "payedPix"].includes(t.status) && !t.payedOutsideGalaxPay && centavosValidos(t.value) && !!pagaEm;
+  const pagamento = instantePagamentoCelcash(t);
+  const comprovado = pagamento && ["captured", "payedBoleto", "payedPix"].includes(t.status) && !t.payedOutsideGalaxPay && centavosValidos(t.value);
   return {
     id: `${PREFIXO.transacao}${t.galaxPayId}`,
     assinaturaGatewayId: t.subscriptionGalaxPayId ? `${PREFIXO.assinatura}${t.subscriptionGalaxPayId}` : null,
@@ -102,8 +102,8 @@ export function converter(t: Transacao, a: Pick<Assinatura, "paymentLink" | "mai
     vencimentoConfirmado: /^\d{4}-\d{2}-\d{2}$/.test(t.payday ?? ""),
     status,
     abertaConfirmada: ["pendingPix", "pendingBoleto"].includes(t.status),
-    pagaEm: status === "PAGA" ? pagaEm : null,
-    ...(comprovado ? { recebimento: { valorCentavos: t.value, em: pagaEm!, fonte: "celcash", referencia: `${PREFIXO.transacao}${t.galaxPayId}`, status: t.status, campoValor: "Transactions.value", campoData: "Transactions.paydayDateDateTime" } }
+    pagaEm: status === "PAGA" ? pagamento?.em ?? null : null,
+    ...(comprovado ? { recebimento: { ...pagamento, valorCentavos: t.value, fonte: "celcash", referencia: `${PREFIXO.transacao}${t.galaxPayId}`, status: t.status, campoValor: "Transactions.value" } }
       : status === "PAGA" ? { pendenciaRecebimento: "Pagamento sem comprovação monetária normal: conferir data efetiva, isenção, pagamento externo, diferença ou duplicidade." } : {}),
     // Cartao: link da assinatura para cadastrar/trocar o cartao. Pix/boleto: a pagina da cobranca.
     link: forma === "CARTAO" ? (a?.paymentLink ?? null) : (t.Pix?.page ?? t.Boleto?.pdf ?? a?.paymentLink ?? null),

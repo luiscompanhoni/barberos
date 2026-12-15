@@ -17,7 +17,7 @@ export type ServicoApi = {
   barbeiros: { barbeiroId: string; duracaoMin: number | null; precoCentavos: number | null }[];
 };
 type ClienteApi = { id: string; nome: string; telefone: string; observacoes: string | null };
-type Disp = { barbeiroId: string; nome: string; duracaoMin: number; duracoesPorHorario?: Record<string, number>; precoCentavos: number; horarios: string[] };
+type Disp = { especiaisPorHorario?: Record<string, { precoCentavos: number; peloPlano: boolean }>; barbeiroId: string; nome: string; duracaoMin: number; duracoesPorHorario?: Record<string, number>; precoCentavos: number; horarios: string[] };
 
 export function EncaixeModal(p: {
   data: string;
@@ -63,6 +63,7 @@ export function EncaixeModal(p: {
   const disp = respostaAtual?.valor ?? null;
   const horario = escolhaHorario?.chave === chaveDisp ? escolhaHorario.valor : "";
   const minutos = disp?.duracoesPorHorario?.[horario] ?? disp?.duracaoMin;
+  const precoEspecial = disp?.especiaisPorHorario?.[horario];
   const chaveAceite = JSON.stringify([chaveDisp, horario, cliente?.id ?? null, nome, telefone, semPreferencia, realizado]);
   const avulso = ofertaAvulso?.chave === chaveAceite ? ofertaAvulso : null;
   function invalidarAceite() { setOfertaAvulso(null); setErro(""); }
@@ -123,7 +124,8 @@ export function EncaixeModal(p: {
       await api("/api/agendamentos", {
         method: "POST",
         body: { barbeiroId, servicoId, duracaoEsperadaMin: minutos,
-          ...(forcarAvulso ? { precoEsperadoCentavos: avulso!.preco } : {}),
+          ...(forcarAvulso ? { precoEsperadoCentavos: avulso!.preco } :
+            cliente && precoEspecial ? { precoEsperadoCentavos: precoEspecial.precoCentavos } : {}),
           ...(duracao ? { duracaoMin: Number(duracao) } : {}), ...(cadeiraId !== "padrao" ? { cadeiraId: cadeiraId || null } : {}), inicio: horario, semPreferencia, forcarAvulso, realizado, cliente: cliente ? { id: cliente.id } : { nome: nome.trim(), telefone } },
       });
       p.onCriado(`${realizado ? "Atendimento realizado registrado" : "Encaixe criado"} às ${minParaHhmm(minutosLocal(Date.parse(horario), p.fuso))} para ${cliente?.nome ?? nome.trim()}.`);
@@ -175,7 +177,8 @@ export function EncaixeModal(p: {
             {cadeiras.filter(c => c.ativa).map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
           </select></label>
         </div>
-        {disp && <p className="text-xs text-zinc-500">{minutos} min · {reais(disp.precoCentavos)}</p>}
+        {disp && <p className="text-xs text-zinc-500">{minutos} min · {precoEspecial?.peloPlano && precoEspecial.precoCentavos === 0
+          ? "Incluído no plano" : reais(precoEspecial?.precoCentavos ?? disp.precoCentavos)}</p>}
         {servicoId && !respostaAtual && <p role="status" className="text-sm text-zinc-500">Consultando horários, valor e duração…</p>}
         {respostaAtual?.erro && <div className="space-y-2"><p role="alert" className="text-sm text-red-600">{respostaAtual.erro}</p><button type="button" className="btn" onClick={() => { invalidarAceite(); setRevisaoDisp(n => n + 1); }}>Tentar consultar novamente</button></div>}
         {respostaAtual && !disp && !respostaAtual.erro && <p className="text-sm text-zinc-500">Não há disponibilidade para esta seleção. Escolha outro serviço ou profissional.</p>}

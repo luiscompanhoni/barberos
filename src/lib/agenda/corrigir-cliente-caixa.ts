@@ -103,7 +103,7 @@ async function conferirPlanosDoCaixa(tx: Tx, grupo: Agendamento[], clienteId: st
     const sb = await servicoDoBarbeiro(item.barbeiroId, item.servicoId, tx);
     if (!sb || !contexto) throw erro();
     const inicio = +item.inicio;
-    const natal = await carregarAgendaNatal(cfg, item.barbeiroId, dataLocal(inicio, cfg.fuso), cfg.fuso, ids, tx);
+    const natal = carregarAgendaNatal(cfg, dataLocal(inicio, cfg.fuso));
     try {
       const preco = precoNoHorario(contexto, {
         barbeiroId: item.barbeiroId, servicoId: item.servicoId, inicio, fuso: cfg.fuso,

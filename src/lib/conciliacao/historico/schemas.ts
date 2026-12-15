@@ -22,5 +22,6 @@ export type TransacaoHistorica = {
   status: string; cliente: { nome: string; cpf: string; telefones: string[] };
   /** Data efetiva canônica; crédito no saldo e mudança de status não a substituem. */
   pagamentoEfetivoEm?: string | null;
+  campoDataPagamento?: "Transactions.paydayDateDateTime" | "Transactions.paydayDate";
   pagoForaDoGateway?: boolean;
 };

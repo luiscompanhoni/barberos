@@ -27,7 +27,7 @@ export const GET = rota(async (req: Request) => {
     Promise.all(ids.map(id => servicoDoBarbeiro(q.barbeiroId, id))),
   ]);
   if (!servicos.every(sb => sb !== null)) throw new ErroNegocio("Esse barbeiro não faz todos os serviços selecionados.");
-  const natal = await carregarAgendaNatal(cfg, q.barbeiroId, dataLocal(q.inicio, cfg.fuso), cfg.fuso, ignorar);
+  const natal = carregarAgendaNatal(cfg, dataLocal(q.inicio, cfg.fuso));
   const { itens, precoCentavos, duracaoMin } = cotarServicos(servicos, {
     contexto, barbeiroId: q.barbeiroId, inicio: +q.inicio, fuso: cfg.fuso, aceitarBloqueio: true, natal,
   });

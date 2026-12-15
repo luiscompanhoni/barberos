@@ -29,6 +29,15 @@ describe("Celcash: conversao da transacao", () => {
     expect(converterAvulsa({ ...c, Transactions: [{ ...t, payedOutsideGalaxPay: true }] }).liquidadoCentavos).toBeUndefined();
     expect(converterAvulsa({ ...c, Transactions: [t, { ...t, galaxPayId: 3 }] }).liquidadoCentavos).toBeUndefined();
   });
+  it("confirma o instante de paydayDate quando a API de produção o devolve com hora", () => {
+    const t = { galaxPayId: 1, value: 11800, payday: "2026-11-29", paydayDate: "2026-12-02 08:38:24", status: "payedBoleto" };
+    expect(converter(t, null)).toMatchObject({
+      pagaEm: "2026-12-02T11:38:24.000Z",
+      recebimento: { valorCentavos: 11800, campoData: "Transactions.paydayDate" },
+    });
+    expect(converter({ ...t, paydayDate: "2026-12-02" }, null).recebimento).toBeUndefined();
+    expect(converter({ ...t, payedOutsideGalaxPay: true }, null).recebimento).toBeUndefined();
+  });
   const pix = { galaxPayId: 10, subscriptionGalaxPayId: 7, value: 11800, payday: "2099-01-01", status: "pendingPix", Pix: { qrCode: "000201...", image: "https://img", page: "https://pagina-pix" } };
   it("Pix usa a pagina e o copia e cola da transacao", () => {
     const c = converter(pix, { mainPaymentMethodId: "pix", paymentLink: "https://link-assinatura" });

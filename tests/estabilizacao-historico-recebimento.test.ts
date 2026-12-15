@@ -16,6 +16,10 @@ describe("prova de recebimento na correção histórica", () => {
     expect(atual.provaRecebimento).toMatchObject({ fonte: "conciliacao", fonteGateway: "celcash", referencia: cobranca.gatewayId, campoData: "Transactions.paydayDateDateTime", movimentosExternos: [{ id: movimento.id, idExterno: movimento.idExterno }] });
     expect(r.evidenciaSha256).toMatch(/^[a-f0-9]{64}$/);
   });
+  it("grava na prova o campo efetivo informado pela transação", () => {
+    const r = prepararRecebimentoHistorico({ ...fonte, campoDataPagamento: "Transactions.paydayDate" }, movimento, cobranca, true);
+    expect(r.dados.provaRecebimento).toMatchObject({ campoData: "Transactions.paydayDate" });
+  });
   it("não importa uma cobrança paga sem a data efetiva; vínculo permanece explicitamente pendente", () => {
     const semData = { ...fonte, pagamentoEfetivoEm: null };
     expect(() => prepararRecebimentoHistorico(semData, movimento, cobranca, true)).toThrow(/data efetiva/);

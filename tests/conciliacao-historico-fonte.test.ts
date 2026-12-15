@@ -28,6 +28,14 @@ describe("detalhe da Celcash somente leitura", () => {
     await expect(buscarTransacaoHistorica("91001")).rejects.toThrow("não está configurada"); expect(fetch).not.toHaveBeenCalled();
     expect(() => lerTransacaoHistorica({ Transactions: [transacao] }, "91002")).toThrow();
   });
+  it("registra a origem do instante quando o endpoint de transações usa paydayDate com hora", () => {
+    const ler = (paydayDate: string) => lerTransacaoHistorica({ Transactions: [{ ...transacao, paydayDate }] }, "91001");
+    expect(ler("2026-12-02 08:38:24")).toMatchObject({
+      pagamentoEfetivoEm: "2026-12-02T11:38:24.000Z",
+      campoDataPagamento: "Transactions.paydayDate",
+    });
+    expect(ler("2026-12-02").pagamentoEfetivoEm).toBeNull();
+  });
   it("retém data efetiva e marca externa sem inferir data de crédito, status ou vencimento", () => {
     const r = lerTransacaoHistorica({ Transactions: [{ ...transacao, paydayDateDateTime: "2026-10-22 10:30:00", payedOutsideGalaxPay: true }] }, "91001");
     expect(r.pagamentoEfetivoEm).toBe("2026-10-22T13:30:00.000Z"); expect(r.pagoForaDoGateway).toBe(true);

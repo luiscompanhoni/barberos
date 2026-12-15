@@ -127,7 +127,7 @@ export async function alterarAgendamento(id: string, mud: AlteracaoAgendamento, 
         ? await comandaParaEditarAgenda(tx, ids, atual.clienteId) : null;
       // Reprecifica somente as condições ligadas ao novo titular. Para o mesmo cliente, o combinado acompanha a reserva.
       const contexto = trocaCliente ? await carregarContextoPreco(clienteId, ids, tx) : null;
-      const natal = trocaCliente ? await carregarAgendaNatal(cfg, barbeiroId, dataLocal(inicio, cfg.fuso), cfg.fuso, ids, tx) : null;
+      const natal = trocaCliente ? carregarAgendaNatal(cfg, dataLocal(inicio, cfg.fuso)) : null;
       const usosExtras: UsoDoPlano[] = [];
       let ag = vigente;
       for (const item of [vigente, ...juntos]) {

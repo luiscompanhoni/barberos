@@ -112,7 +112,7 @@ export async function criarAgendamento(input: NovoAgendamento, ator: Sessao | nu
       const servicos = await Promise.all([input.servicoId, ...idsAdicionais].map(id => servicoDoBarbeiro(input.barbeiroId, id, tx)));
       if (!servicos.every(item => item !== null)) throw new ErroNegocio("O serviço foi alterado. Consulte o horário e valor novamente.", 409, "servico_alterado");
       const contexto = await carregarContextoPreco(clienteId, [], tx);
-      const natal = await carregarAgendaNatal(cfg, input.barbeiroId, dataLocal(inicio, cfg.fuso), cfg.fuso, [], tx);
+      const natal = carregarAgendaNatal(cfg, dataLocal(inicio, cfg.fuso));
       const cotacao = cotarServicos(servicos, { contexto, barbeiroId: input.barbeiroId, inicio, fuso: cfg.fuso, forcarAvulso: input.forcarAvulso, natal });
       const duracao = equipe ? input.duracaoMin ?? cotacao.duracaoMin : cotacao.duracaoMin;
       if (input.duracaoEsperadaMin !== undefined && duracao !== input.duracaoEsperadaMin) throw new ErroNegocio("A duração mudou. Consulte a prévia e confira novamente a agenda principal.", 409, "duracao_alterada");

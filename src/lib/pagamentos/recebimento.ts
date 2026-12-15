@@ -24,6 +24,14 @@ export function instanteRecebimento(v: string | null | undefined): string | null
   return Number.isFinite(+d) ? d.toISOString() : null;
 }
 
+export function instantePagamentoCelcash(t: { paydayDateDateTime?: string | null; paydayDate?: string | null }) {
+  const campo = t.paydayDateDateTime?.trim() ? "paydayDateDateTime" : "paydayDate";
+  const valor = t[campo];
+  // O endpoint de transações também retorna o instante em paydayDate. Uma data sem hora não basta.
+  const em = valor && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(valor) ? instanteRecebimento(valor) : null;
+  return em ? { em, campoData: `Transactions.${campo}` as const } : null;
+}
+
 export const centavosValidos = (v: number | undefined): v is number => Number.isSafeInteger(v) && v! >= 0 && v! <= 2_147_483_647;
 
 /** Sem prova não escreve valor/data e não substitui uma prova anterior por um fallback. */

@@ -264,7 +264,7 @@ export function AgendarTela({ lembreteDisponivel = false, gravacao }: { lembrete
           ) : (
             <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">
               {opcoes.map((o) => (
-                <BotaoHorario key={o.inicio} hora={hora(o.inicio)} especial={o.especial}
+                <BotaoHorario key={o.inicio} data={data} hora={hora(o.inicio)} especial={o.especial}
                   onClick={() => { setErro(""); setEscolha(o); }} />
               ))}
             </div>
@@ -275,7 +275,7 @@ export function AgendarTela({ lembreteDisponivel = false, gravacao }: { lembrete
       {passo === 4 && escolha && servico && (
         <Passo eyebrow="Confirme seu horário" titulo="Tudo certo?">
           <div className="cartao-destaque grid gap-5 p-6">
-            {(previa?.agendaEspecial || escolha.especial) && <div className="w-fit rounded-full bg-red-50 px-3 py-1"><HorarioEspecial /></div>}
+            {(previa?.agendaEspecial || escolha.especial) && <HorarioEspecial data={data} />}
             <Linha Icone={Scissors} rotulo="Serviços" valor={servicosEscolhidos.map((s) => s.nome).join(" + ")} />
             <Linha Icone={UserRound} rotulo="Barbeiro" valor={escolha.barbeiroNome} />
             <Linha Icone={CalendarCheck} rotulo="Data"

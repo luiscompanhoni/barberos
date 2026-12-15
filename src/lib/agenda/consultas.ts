@@ -156,7 +156,7 @@ export async function horariosDisponiveis(p: {
     const agruparPorDuracao = p.agruparCortes && servicos.length === 1
       && /^(corte|corte de cabelo)$/i.test(sb.servico.nome.trim())
       && duracoesDeCorte.includes(duracao) && duracoesDeCorte.includes(sb.duracaoPlanoMin ?? duracao);
-    const natal = await carregarAgendaNatal(cfg, b.id, p.data, cfg.fuso, ignorarUsos);
+    const natal = carregarAgendaNatal(cfg, p.data);
     const contexto = clienteId && (varia || natal) ? await (contextoPreco ??= carregarContextoPreco(clienteId, ignorarUsos)) : null;
     const erro = erroDuracao(duracao, sb.minimoDuracaoMin);
     if (!contexto && erro) throw new ErroNegocio(erro);

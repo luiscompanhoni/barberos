@@ -235,7 +235,7 @@ async function executar(nome: string, entrada: unknown, ctx: ContextoBot): Promi
       if (!r.length) return { texto: "Nenhum barbeiro faz esse serviço (confira o servico_id em listar_servicos).", erro: true };
       const horarios = duasVagas(r.flatMap((b) => b.horarios.map(h => ({
         barbeiro_id: b.barbeiroId, nome: b.nome, preco: reais(b.especiaisPorHorario?.[h]?.precoCentavos ?? b.precoCentavos),
-        ...(b.especiaisPorHorario?.[h] ? { horario_especial: true, adicional_pelo_plano: b.especiaisPorHorario[h].peloPlano } : {}),
+        ...(b.especiaisPorHorario?.[h] ? { horario_especial: true, incluido_no_plano: b.especiaisPorHorario[h].peloPlano && b.especiaisPorHorario[h].precoCentavos === 0 } : {}),
         duracao_min: duracaoNoHorario(b, h),
         minuto: minutosLocal(Date.parse(h), cfg.fuso),
       }))), e.periodo, e.horario_preferido ? hhmmParaMin(e.horario_preferido) : undefined);

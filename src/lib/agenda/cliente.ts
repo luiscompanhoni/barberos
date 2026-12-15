@@ -227,7 +227,7 @@ export async function remarcarPeloCliente(clienteId: string, agendamentoId: stri
       const servicosAtuais = await Promise.all(ids.map(id => servicoDoBarbeiro(destino, id, tx)));
       if (!servicosAtuais.every(s => s !== null)) throw conflitoHorario();
       const contexto = await carregarContextoPreco(clienteId, ignorar, tx);
-      const natal = await carregarAgendaNatal(cfg, destino, dataLocal(inicio, cfg.fuso), cfg.fuso, ignorar, tx);
+      const natal = carregarAgendaNatal(cfg, dataLocal(inicio, cfg.fuso));
       const cotacao = cotarServicos(servicosAtuais, { contexto, barbeiroId: destino, inicio, fuso: cfg.fuso, forcarAvulso, natal });
       if (precoEsperadoCentavos === undefined && cotacao.itens.some(item => item.agendaEspecial)) {
         throw new ErroNegocio("Confira e confirme o valor total do horário especial antes de remarcar.", 422, "preco_obrigatorio", { precoCentavos: cotacao.precoCentavos });
