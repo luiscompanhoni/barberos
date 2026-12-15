@@ -23,7 +23,7 @@ import { contido, sobrepoe, type Intervalo } from "./disponibilidade";
 import { dataLocal, minParaHhmm, minutosLocal, recusaOutroDia, recusaRetroativo } from "./tempo";
 import { checarTransicaoNaReserva } from "./transicao";
 import { concluirPedido, validarPedidoReserva } from "./pedidos-reserva";
-import { revalidarCoberturaEquipe } from "./cobertura-equipe";
+import { revalidarCoberturaEquipe, exigirCoberturaNoInicio } from "./cobertura-equipe";
 import type { NovoAgendamento, AlteracaoAgendamento } from "./agendamentos-tipos";
 export type { NovoAgendamento, AlteracaoAgendamento } from "./agendamentos-tipos";
 const MIN = 60_000;
@@ -328,6 +328,7 @@ export async function alterarStatus(id: string, status: StatusAgendamento, ator:
         await validarEncaixe(tx, atual.barbeiroId, { inicio: +atual.inicio, fim: +atual.fim }, { fuso: cfg.fuso, intervaloEntreClientes: cfg.intervaloEntreClientes, ignorarAgendamentoId: id });
         await validarCadeira(tx, atual.cadeiraId, { inicio: +atual.inicio, fim: +atual.fim }, id, cfg.intervaloEntreClientes);
       }
+      if (["CHEGOU", "EM_ATENDIMENTO", "CONCLUIDO"].includes(status)) await exigirCoberturaNoInicio(tx, vigente, cfg.fuso);
       const novo = await tx.agendamento.update({ where: { id }, data: { status } });
       await registrarComparecimentoRoleta(tx, novo);
       // Servico adicional da comanda acompanha o atendimento principal (concluiu, faltou, cancelou...).
