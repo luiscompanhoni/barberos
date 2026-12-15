@@ -108,7 +108,11 @@ export function assinaturaValida(p: {
   toleranciaDias: number;
   agora: number;
 }) {
-  if (p.status === "ATIVA") return true;
+  // Uma pendência vencida comprovada também prevalece se a etiqueta local ficou ATIVA.
+  if (p.status === "ATIVA" && p.vencimentoMaisAntigoEmAberto === null) return true;
+  if (p.status === "ATIVA" && p.vencimentoMaisAntigoEmAberto !== null) {
+    return p.agora < p.vencimentoMaisAntigoEmAberto + (p.toleranciaDias + 1) * DIA_MS;
+  }
   if (p.status !== "ATRASADA" || p.vencimentoMaisAntigoEmAberto === null) return false;
   // vencimento e uma data (00:00 UTC); tolerancia conta dias inteiros depois dele.
   return p.agora < p.vencimentoMaisAntigoEmAberto + (p.toleranciaDias + 1) * DIA_MS;
