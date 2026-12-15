@@ -50,6 +50,11 @@ describe("Celcash: identidade de contrato e transações", () => {
     expect(() => converterCobrancasDaAssinatura(a, "celsub_8")).toThrow();
     expect(() => converterCobrancasDaAssinatura({ ...a, Transactions: undefined }, "celsub_7")).toThrow();
   });
+  it("recusa resposta com data inválida, valor inválido ou situação desconhecida", () => {
+    for (const invalida of [{ ...t, payday: "2026-02-30" }, { ...t, value: -100 }, { ...t, status: "desconhecido" }]) {
+      expect(() => converterCobrancasDaAssinatura({ ...a, Transactions: [t, { ...invalida, galaxPayId: 11 }] }, "celsub_7")).toThrow();
+    }
+  });
   it("recusa transações duplicadas ou vinculadas a outro contrato", () => {
     expect(() => converterCobrancasDaAssinatura({ ...a, Transactions: [t, t] }, "celsub_7")).toThrow();
     expect(() => converterCobrancasDaAssinatura({ ...a, Transactions: [{ ...t, subscriptionGalaxPayId: 8 }] }, "celsub_7")).toThrow();
