@@ -11,8 +11,8 @@ const contrato: ContratoRemoto = {
 const local: AssinaturaLocal = { id: "assinatura-teste", clienteId: titular.id, gatewayId: "cashbarber:teste", status: "ATIVA", precoCentavos: 11800, pausadaEm: null, encerraEm: null, ultimoPagamentoManualEm: null };
 const classificar = (c: ContratoRemoto) => classificarContrato(c, 11800, "2026-12-14", 3, agora);
 const auditar = (ls = [local], ts = [titular], cs = [contrato]) => auditarAssinaturas(ls, ts, cs, "2026-12-14", 3, agora);
-beforeEach(() => vi.useFakeTimers().setSystemTime(agora));
-afterEach(() => vi.useRealTimers());
+beforeEach(() => { vi.useFakeTimers().setSystemTime(agora); });
+afterEach(() => { vi.useRealTimers(); });
 
 describe("prévia de conciliação Celcoin, sem alterar pagamentos ou acessos", () => {
   it("confirma o ciclo atual e ignora uma cobrança de mês futuro", () => {
