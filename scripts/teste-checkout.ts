@@ -112,7 +112,7 @@ function celcash(metodo: string, caminho: string, u: URL) {
       Transactions: [{ galaxPayId: 9001, subscriptionGalaxPayId: Number(ids), value: 7000, payday: HOJE, paydayDate: HOJE, status: "payedPix" }] }] });
   }
   if (metodo === "GET" && caminho === "/transactions") {
-    return json({ Transactions: [{ galaxPayId: Number(ids), subscriptionGalaxPayId: null, value: 7000, payday: HOJE, paydayDate: HOJE, status: "payedPix", Pix: { qrCode: "pix-cel" } }] });
+    return json({ Transactions: [{ galaxPayId: Number(ids), subscriptionGalaxPayId: 555, value: 7000, payday: HOJE, paydayDate: HOJE, status: "payedPix", Pix: { qrCode: "pix-cel" } }] });
   }
   if (metodo === "GET" && caminho === "/charges") {
     return json({ Charges: [{ galaxPayId: Number(ids), mainPaymentMethodId: "pix", Transactions: [{ galaxPayId: 7001, value: 4321, payday: HOJE, paydayDate: HOJE, paydayDateDateTime: `${HOJE} 12:00:00`, status: "payedPix" }] }] });
