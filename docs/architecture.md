@@ -82,8 +82,10 @@ webhooks / rotinas ─────────┘
 - **Tempo real:** `publicar()`/`assinar()` em `src/lib/eventos.ts` alimentam SSE. Vale para uma instância; com mais,
   trocar por Postgres LISTEN/NOTIFY ou Redis mantendo a interface.
 - **Rotinas** (agendadas em `register()` de `instrumentation.ts`, também em desenvolvimento):
-  - `assinaturas/rotina.ts` — de hora em hora: Pix do mês 3 dias antes do vencimento, cobranças vencidas, status
-    das assinaturas Celcash, horários pagos antes e links pendentes, fim de cancelamentos e de pausas.
+  - `assinaturas/rotina.ts` — de hora em hora: Pix do mês 3 dias antes do vencimento, cobranças vencidas,
+    horários pagos antes e links pendentes, fim de cancelamentos e de pausas. Uma rotina separada a cada 15 minutos consulta
+    assinaturas nativas Celcash (`celsub_`), sem sobreposição no mesmo processo. Atraso de parcela `celtx_` vem da consulta
+    ao provedor, não da inferência local. Falhas e mudanças de status ficam nos logs/auditoria.
   - `automacoes/rotina.ts` — a cada 5 min: lembretes, pós-falta, pós-atendimento, reativação, aniversário, lista de
     espera, retorno, indicação, campanhas, sincronização recente do extrato Celcash e atualização dos prêmios.
     Cada envio grava antes uma linha única (tipo + chave): nada sai duas vezes.
@@ -183,6 +185,8 @@ validar novamente backup/restauração de produção e revisão instalada; o ens
 - **Celcash** (cel_payments, antiga Galax Pay): assinaturas e cobranças criadas por ela (Pix/boleto gerados pela
   Celcash, cartão no link dela). A rotina consulta o status pela API porque a conta só tem uma URL de webhook.
   Extrato do saldo para a conciliação via API v2 com token só de leitura (`src/lib/conciliacao/celcash.ts`).
+  Para conferir a base real e os contratos legados sem mudar cobranças ou acessos, usar a
+  [prévia de conciliação Celcoin](conciliacao-celcoin-operacao.md). Contratos externos continuam sem vínculo operacional automático; não alterar seus identificadores importados nem duplicar mensalidades históricas.
 - **Stone (extrato bancário)**: sem API aberta; o dono sobe o CSV do extrato (`src/lib/conciliacao/stone.ts`).
 - **Asaas**: alternativa de cobrança (`PAGAMENTOS_PROVIDER="asaas"`).
 - **Plano pago fora do BarberOS:** em Assinaturas, o balcão registra a data e a forma de um pagamento existente.
