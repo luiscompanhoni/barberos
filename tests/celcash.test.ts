@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { converter, converterAvulsa, traduzirStatus } from "@/lib/pagamentos/celcash";
+import { converter, converterAvulsa, converterCobrancasDaAssinatura, traduzirStatus } from "@/lib/pagamentos/celcash";
 
 describe("Celcash: status", () => {
   const hoje = "2026-10-05";
@@ -37,5 +37,27 @@ describe("Celcash: conversao da transacao", () => {
   it("cartao usa o link da assinatura (cadastro do cartao)", () => {
     const c = converter({ ...pix, Pix: null, status: "captured", paydayDate: "2099-01-01", paydayDateDateTime: "2099-01-02 10:00:00" }, { mainPaymentMethodId: "creditcard", paymentLink: "https://link-assinatura" });
     expect(c).toMatchObject({ forma: "CARTAO", link: "https://link-assinatura", status: "PAGA", pagaEm: "2099-01-02T13:00:00.000Z", pixCopiaECola: null });
+  });
+});
+
+describe("Celcash: identidade de contrato e transações", () => {
+  const t = { galaxPayId: 10, value: 11800, payday: "2026-12-01", status: "payedPix" };
+  const a = { galaxPayId: 7, mainPaymentMethodId: "pix", Transactions: [t] };
+  it("associa a transação ao contrato confirmado", () => {
+    expect(converterCobrancasDaAssinatura(a, "celsub_7")).toMatchObject([{ id: "celtx_10", assinaturaGatewayId: "celsub_7" }]);
+  });
+  it("recusa contrato divergente e resposta incompleta", () => {
+    expect(() => converterCobrancasDaAssinatura(a, "celsub_8")).toThrow();
+    expect(() => converterCobrancasDaAssinatura({ ...a, Transactions: undefined }, "celsub_7")).toThrow();
+  });
+  it("recusa resposta com data inválida, valor inválido ou situação desconhecida", () => {
+    for (const invalida of [{ ...t, payday: "2026-02-30" }, { ...t, value: -100 }, { ...t, status: "desconhecido" }]) {
+      expect(() => converterCobrancasDaAssinatura({ ...a, Transactions: [t, { ...invalida, galaxPayId: 11 }] }, "celsub_7")).toThrow();
+    }
+  });
+  it("recusa transações duplicadas ou vinculadas a outro contrato", () => {
+    expect(() => converterCobrancasDaAssinatura({ ...a, Transactions: [t, t] }, "celsub_7")).toThrow();
+    expect(() => converterCobrancasDaAssinatura({ ...a, Transactions: [{ ...t, subscriptionGalaxPayId: 8 }] }, "celsub_7")).toThrow();
+    expect(() => converterCobrancasDaAssinatura({ ...a, Transactions: [{ ...t, Subscription: { galaxPayId: 8 } }] }, "celsub_7")).toThrow();
   });
 });

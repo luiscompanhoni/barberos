@@ -7,6 +7,7 @@ import { ErroNegocio, naoEncontrado, proibido } from "@/lib/erros";
 import { publicar } from "@/lib/eventos";
 import { movimentar } from "./estoque";
 import { configuracao } from "@/lib/agenda/carregar";
+import { exigirCoberturaNoInicio } from "@/lib/agenda/cobertura-equipe";
 import { linkAbsoluto } from "@/lib/assinaturas/cobrancas";
 import { aplicarNaComanda, sincronizarAntecipado } from "@/lib/agenda/antecipado";
 import { estornosDaComanda } from "@/lib/estornos/servico";
@@ -111,6 +112,7 @@ export async function abrirComanda(s: Sessao, a: { clienteId?: string | null; no
       if (ag.barbeiroId !== referencia?.barbeiroId || ag.clienteId !== referencia?.clienteId) throw new ErroNegocio("O atendimento mudou. Confira novamente antes de abrir a comanda.", 409);
       if (ag.adicionalDeId && (ag.origem === "SITE" || !ag.itemComanda)) throw new ErroNegocio("Abra a comanda pelo atendimento principal do grupo.", 422, "alteracao_multiplos");
       if (ag.status === "CANCELADO" || ag.status === "FALTOU") throw new ErroNegocio("Esse atendimento foi cancelado ou o cliente faltou.");
+      if (ag.assinaturaId) await exigirCoberturaNoInicio(tx, ag, (await configuracao(tx)).fuso);
       if (ag.itemComanda) {
         const vinculada = await tx.comanda.findUniqueOrThrow({ where: { id: ag.itemComanda.comandaId }, select: { status: true } });
         if (vinculada.status === "CANCELADA") throw new ErroNegocio("Este atendimento está ligado a uma comanda cancelada. Revise esse histórico antes de gerar outra cobrança.", 409, "comanda_cancelada");
@@ -136,6 +138,9 @@ export async function abrirComanda(s: Sessao, a: { clienteId?: string | null; no
       });
       const adicionais = await tx.agendamento.findMany({ where: { adicionalDeId: ag.id, status: { notIn: ["CANCELADO", "FALTOU"] } }, include: { servico: true, barbeiro: true, itemComanda: true } });
       if (adicionais.some(a => a.itemComanda && a.itemComanda.comandaId !== comanda.id)) throw new ErroNegocio("Há adicional em outra comanda. Confira as comandas antes de cobrar.", 409, "adicional_outra_comanda");
+      for (const adicional of adicionais) {
+        if (adicional.assinaturaId) await exigirCoberturaNoInicio(tx, adicional, (await configuracao(tx)).fuso);
+      }
       for (const adicional of adicionais.filter(a => !a.itemComanda)) await tx.itemComanda.create({ data: {
         comandaId: comanda.id, agendamentoId: adicional.id,
         descricao: descricaoServico(adicional.servico.nome, adicional.barbeiro.nome, !!adicional.assinaturaId),

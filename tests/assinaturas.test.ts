@@ -69,6 +69,12 @@ describe("assinaturaValida", () => {
     expect(assinaturaValida({ status: "PENDENTE", vencimentoMaisAntigoEmAberto: null, toleranciaDias: 3, agora: base })).toBe(false);
     expect(assinaturaValida({ status: "CANCELADA", vencimentoMaisAntigoEmAberto: null, toleranciaDias: 3, agora: base })).toBe(false);
   });
+  it("não libera plano com etiqueta ativa desatualizada após a tolerância de uma pendência", () => {
+    const situacao = { status: "ATIVA" as const, vencimentoMaisAntigoEmAberto: venc, toleranciaDias: 3 };
+    expect(assinaturaValida({ ...situacao, agora: Date.parse("2026-10-08T23:00:00Z") })).toBe(true);
+    expect(assinaturaValida({ ...situacao, agora: Date.parse("2026-10-09T00:00:01Z") })).toBe(false);
+    expect(assinaturaValida({ ...situacao, vencimentoMaisAntigoEmAberto: null, agora: Date.parse("2026-10-09T00:00:01Z") })).toBe(true);
+  });
   it("atrasada vale ate o fim da tolerancia", () => {
     const at = (agora: number) => assinaturaValida({ status: "ATRASADA", vencimentoMaisAntigoEmAberto: venc, toleranciaDias: 3, agora });
     expect(at(Date.parse("2026-10-08T23:00:00Z"))).toBe(true);

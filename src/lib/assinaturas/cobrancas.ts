@@ -64,6 +64,9 @@ export async function sincronizarCobranca(cob: CobrancaGateway, opcoes: { apenas
     // Mesma trava do cancelamento inicial: consulta, conciliação e estado são indivisíveis.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`pix-mensal-assinatura:${referencia.id}`}, 0))`;
     const assinatura = await tx.assinatura.findUniqueOrThrow({ where: { id: referencia.id }, include: incluir });
+    if (transacaoId && !opcoes.apenasPendente && (!cob.assinaturaGatewayId || cob.assinaturaGatewayId !== assinatura.gatewayId)) {
+      throw new Error("Celcash: parcela não pertence ao contrato local.");
+    }
     if (opcoes.apenasPendente) {
       // Vencimento local não é evidência do gateway: nunca apaga um pagamento que chegou depois da leitura.
       if (assinatura.status === "CANCELADA") return null;
@@ -71,6 +74,11 @@ export async function sincronizarCobranca(cob: CobrancaGateway, opcoes: { apenas
       if (!marcada.count) return null;
     }
     const anterior = opcoes.apenasPendente ? null : await tx.cobranca.findUnique({ where: { gatewayId: cob.id } });
+    // Uma leitura concorrente ou antiga não pode apagar um pagamento já confirmado.
+    // Uma devolução explícita (ESTORNADA) continua sendo conciliada.
+    if (transacaoId && anterior?.status === "PAGA" && ["PENDENTE", "ATRASADA", "CANCELADA"].includes(cob.status)) {
+      throw new Error("Celcash: divergência de parcela paga; conferir no provedor.");
+    }
     const salva = opcoes.apenasPendente ? await tx.cobranca.findUniqueOrThrow({ where: { gatewayId: cob.id } }) : await tx.cobranca.upsert({
       where: { gatewayId: cob.id },
       create: {
@@ -114,6 +122,11 @@ export async function sincronizarCobranca(cob: CobrancaGateway, opcoes: { apenas
       ["CANCELANDO", "CANCELAMENTO_REVISAO", "MANTENDO"].includes(assinatura.operacaoInicial ?? "")) dados.operacaoInicial = null;
     // Também preserva encerramentos de outros fluxos que ainda não usam a trava.
     const alterada = await tx.assinatura.updateMany({ where: { id: assinatura.id, status: { not: "CANCELADA" } }, data: dados });
+    if (transacaoId && alterada.count && assinatura.status !== status) {
+      await auditar(tx, null, "assinatura_status_celcash", "assinatura", assinatura.id, {
+        antes: assinatura.status, depois: status, transacaoId, vencimento: cob.vencimento,
+      });
+    }
     return { assinatura, salva, status: alterada.count ? status : "CANCELADA" as const };
   });
   if (!resultado) return null;
@@ -188,7 +201,11 @@ export async function sincronizarAssinatura(assinaturaId: string) {
     return;
   }
   const g = await gatewayPorId(a.gatewayId);
-  for (const c of await g.cobrancasDaAssinatura(a.gatewayId)) await sincronizarCobranca(c);
+  const cobrancas = await g.cobrancasDaAssinatura(a.gatewayId);
+  if (g.nome === "celcash" && (!cobrancas.length || cobrancas.some(c => c.assinaturaGatewayId !== a.gatewayId))) {
+    throw new Error("Celcash: contrato sem parcelas conferíveis ou com vínculo divergente.");
+  }
+  for (const c of cobrancas) await sincronizarCobranca(c);
 }
 
 /** Cobranca em aberto mais antiga (para mandar o link). */
