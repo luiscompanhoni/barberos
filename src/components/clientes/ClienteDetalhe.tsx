@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/cliente-api";
 import { formatarTelefone } from "@/lib/telefone";
 import { EditorCliente } from "./EditorCliente";
+import { RestricoesCliente } from "./RestricoesCliente";
 import { dataCliente, type DetalheCliente } from "./tipos";
 
 export function ClienteDetalhe({ id, aoVoltar, aoSalvar }: { id: string; aoVoltar: () => void; aoSalvar: () => void }) {
@@ -33,6 +34,7 @@ export function ClienteDetalhe({ id, aoVoltar, aoSalvar }: { id: string; aoVolta
         {[ ["Telefone", formatarTelefone(c.telefone)], ["E-mail", c.email], ["CPF", c.cpfMascarado], ["Nascimento", c.dataNascimento ? dataCliente(`${c.dataNascimento}T12:00:00Z`) : null], ["Endereço", c.endereco], ["Observações", c.observacoes] ].map(([nome, valor]) => <div key={nome}><dt className="text-zinc-500">{nome}</dt><dd className="mt-1 break-words whitespace-pre-wrap">{valor || "Não informado"}</dd></div>)}
       </dl>
     </section>
+    <RestricoesCliente clienteId={c.id} nome={c.nome} />
     <ConferenciaPlanoCliente clienteId={c.id} />
     <div className="grid gap-4 sm:grid-cols-2"><div className="cartao"><span className="text-sm text-zinc-500">Atendimentos concluídos</span><p className="numero-kpi">{dados.atendimentos}</p></div><div className="cartao"><span className="text-sm text-zinc-500">Faltas registradas</span><p className="numero-kpi">{dados.faltas}</p></div></div>
     <section className="cartao space-y-3"><div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">Planos e assinaturas</h3><Link className="underline" href={`/assinaturas?${destinoAssinaturas}`}>Gerenciar assinaturas</Link></div>
