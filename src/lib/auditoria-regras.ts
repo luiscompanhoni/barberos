@@ -32,6 +32,7 @@ export const ENTIDADES: Record<string, string> = {
 };
 
 const ACOES: Record<string, string> = {
+  liberar_acesso_total: "reiniciou a contagem de faltas",
   abrir: "abriu", abrir_caixa: "abriu o caixa", agendar_cancelamento: "agendou o cancelamento", alterar: "alterou", assinar: "assinou",
   cancelar: "cancelou", cancelar_link_pagamento: "cancelou o link", cancelar_pagamento: "cancelou o pagamento", cancelar_pelo_cliente: "cancelou (cliente)",
   cancelar_por_fechamento: "cancelou ao fechar a agenda", checklist_ajuste_pontos: "ajustou pontos", checklist_configurar: "configurou",

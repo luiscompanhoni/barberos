@@ -23,6 +23,8 @@ import { checarTransicaoNaReserva } from "./transicao";
 import { travarClienteAgenda, type TitularAgenda } from "./cliente-identidade";
 import { conferirSemReservaAdicional } from "./reservas-adicionais";
 import { premioReservadoFinanceiro, conferirAntecipadoParaRemarcar } from "./antecipado-grupo";
+import { restricoesDoCliente } from "./restricoes-cliente";
+export { checarFaltas } from "./restricoes-cliente";
 
 const MIN = 60_000;
 const ATIVOS_FUTUROS = ["MARCADO", "CONFIRMADO"] as const;
@@ -74,21 +76,6 @@ function checarJanela(inicio: number, cfg: { antecedenciaMinimaMin: number; jane
   }
 }
 
-/** Quem faltou demais nos ultimos dias so marca falando com a equipe. */
-export async function checarFaltas(clienteId: string, cfg: { limiteFaltas: number; janelaFaltasDias: number }) {
-  if (cfg.limiteFaltas <= 0) return;
-  const faltas = await db.agendamento.count({
-    where: { clienteId, adicionalDeId: null, status: "FALTOU", inicio: { gt: new Date(Date.now() - cfg.janelaFaltasDias * 24 * 60 * MIN) } },
-  });
-  if (faltas >= cfg.limiteFaltas) {
-    throw new ErroNegocio(
-      `Como tivemos ${faltas} faltas nos últimos ${cfg.janelaFaltasDias} dias, esse horário precisa ser marcado com a equipe.`,
-      422,
-      "limite_faltas",
-    );
-  }
-}
-
 export async function agendarPeloCliente(p: {
   /** App autenticado usa identidade estável; bot sem sessão resolve pelo celular. */
   clienteId?: string;
@@ -114,17 +101,8 @@ export async function agendarPeloCliente(p: {
   const cliente = await db.cliente.findUnique({ where: p.clienteId ? { id: p.clienteId } : { telefone: p.telefone } });
   if ((p.clienteId && !cliente) || cliente?.excluidoEm) throw naoEncontrado("Cliente ativo");
   if (cliente) {
-    const futuros = await db.agendamento.count({
-      where: { clienteId: cliente.id, adicionalDeId: null, status: { in: [...ATIVOS_FUTUROS] }, fim: { gt: new Date() } },
-    });
-    if (futuros >= cfg.maxAgendamentosCliente) {
-      throw new ErroNegocio(
-        `Você já tem ${futuros} horário(s) marcado(s). Para marcar outro, cancele ou aguarde o próximo atendimento.`,
-        422,
-        "limite_cliente",
-      );
-    }
-    await checarFaltas(cliente.id, cfg);
+    const [restricao] = await restricoesDoCliente(cliente.id, cfg);
+    if (restricao) throw new ErroNegocio(restricao.mensagem, 422, restricao.tipo);
     const servicos = await Promise.all([p.servicoId, ...(p.servicosAdicionais ?? [])].map((id) => servicoDoBarbeiro(p.barbeiroId, id)));
     if (servicos.every(s => s && (s.duracaoPlanoMin == null || s.duracaoPlanoMin === s.duracaoMin))) {
       await checarChoqueDoCliente(cliente.id, +p.inicio, +p.inicio + servicos.reduce((s, x) => s + x!.duracaoMin, 0) * MIN);
